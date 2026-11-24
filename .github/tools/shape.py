@@ -25,9 +25,10 @@ CUTS = {
 
 # present: 4:3 box for this profile
 p = os.path.join(root, 'dm/gfx/nvn/nvn_mtl.m'); s = open(p).read()
-a = '''static void present_shape(id<MTLTexture> src, double *w, double *h) {
-'''
-assert s.count(a) == 1, 'present_shape moved upstream'
+import re
+m = re.findall(r'static void present_shape\(id<MTLTexture> src(?:, const int crop\[4\])?, double \*w, double \*h\) \{\n', s)
+assert len(m) == 1, 'present_shape moved upstream'
+a = m[0]
 s = s.replace(a, a + '''    {   // shape.py: this game's 4:3 view, drawn into its 16:9 buffer, shown in a 4:3 box; DM_PRESENT_SHAPE=W:H overrides (16:9 = the game's own)
         static double fw = -1, fh;
         if (fw < 0) {

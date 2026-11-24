@@ -56,10 +56,11 @@ on:
         type: boolean
         default: true
       fg:
-        description: "Build in frame generation (DM_FG=1 in env.txt; needs the C_URL secret)"
+        description: "Frame generation: off; metalfx = Apple's MetalFX (DM_FRAMEGEN=1 in env.txt); lsfg = the older one (DM_FG=1, needs C_URL)"
         required: false
-        type: boolean
-        default: false
+        type: choice
+        options: ["off", "metalfx", "lsfg"]
+        default: "off"
       allow_other_metal:
         description: "Allow a Metal compiler other than Xcode 27.2 if the runner lacks it (shaders may render wrong)"
         required: true
@@ -148,8 +149,12 @@ jobs:
         if: ${{ inputs.lite }}
         run: python3 self/.github/tools/lite.py "$RUNNER_TEMP/nx"
 
+      - name: Frame generation (MetalFX)
+        if: ${{ inputs.fg == 'metalfx' }}
+        run: python3 self/.github/tools/mfx/apply.py "$RUNNER_TEMP/nx"
+
       - name: Frame generation
-        if: ${{ inputs.fg }}
+        if: ${{ inputs.fg == 'lsfg' }}
         env:
           C_URL: ${{ secrets.C_URL }}
         run: |
