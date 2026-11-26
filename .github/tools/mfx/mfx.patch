@@ -223,29 +223,29 @@ index 0000000000000000000000000000000000000000..5c35c1072a3d32c35a9bbae6efba0a22
 +    out.write(cur.sample(ls, (float2(g) + 0.5f - 0.5f * v) / size), g);
 +}
 diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
-index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405385274ae 100644
+index 200ac6fed642b7c55a7f79178381e0f9c18b7b5c..2d240a33a52e0c938b5bec4e22d516a41952e58c 100644
 --- a/dm/gfx/nvn/nvn_mtl.m
 +++ b/dm/gfx/nvn/nvn_mtl.m
-@@ -20778,4 +20778,5 @@ static id<MTLRenderPipelineState> g_blit_pso; static MTLPixelFormat g_blit_fmt;
+@@ -21653,4 +21653,5 @@ static id<MTLRenderPipelineState> g_blit_pso; static MTLPixelFormat g_blit_fmt;
  static id<MTLSamplerState> g_blit_samp;
  static uint64_t g_present_n;
 +static uint64_t g_present_ser;   // the serial of the texture present_now last showed (tests: which of a present's pictures the display link showed)
  uint64_t mtl_present_count(void) { return g_present_n; }   // Actual present count (heat attribution DM_HEAT computes the present frame rate)
  void mtl_res_snapshot(mtl_res_count *out) {
-@@ -21313,4 +21314,5 @@ static fx_state g_fx_present;   // only the present thread encodes or replaces t
+@@ -22188,4 +22189,5 @@ static fx_state g_fx_present;   // only the present thread encodes or replaces t
  static id<MTL4Compiler> g_fx_comp;
  static int g_fx_mode = -1;   // 1 = metalfx, 0 = off
 +static int fg_on(void); static double fg_size(void); static double fg_fixed(void);
  static int fx_mode(void) {
      if (g_fx_mode >= 0) return g_fx_mode;
-@@ -21319,4 +21321,6 @@ static int fx_mode(void) {
+@@ -22194,4 +22196,6 @@ static int fx_mode(void) {
      else if (e && (!strcmp(e, "off") || !strcmp(e, "0"))) v = 0;
      else if (e && *e) MLOG("[RED] DM_PRESENT_UPSCALE=%s: metalfx or off; keeping %s", e, v ? "metalfx" : "off");
 +    // Only for a fixed DM_FRAMEGEN_SCALE below 1 (frame generation's frames made smaller than shown); the pixel budget's frames go back through the bilinear pass, which is far cheaper
 +    if (!v && fg_on() && fg_fixed() && fg_fixed() < 1) { v = 1; MLOG("present upscaling: metalfx, as frame generation makes its frames smaller than shown (DM_FRAMEGEN_SCALE)"); }
      if (v && !(g_q4 && [MTLFXSpatialScalerDescriptor supportsMetal4FX:g_dev])) { MLOG("present upscaling: this GPU has no Metal 4 MetalFX spatial scaler; the present scales bilinearly"); v = 0; }
      MLOG("present upscaling (DM_PRESENT_UPSCALE): %s", v ? "metalfx, MetalFX's spatial scaler where the picture is shown larger than the game renders it" : "off, bilinear");
-@@ -21700,4 +21704,7 @@ static void present_shot(id<MTLTexture> src, const char *path, const int crop[4]
+@@ -22575,4 +22579,7 @@ static void present_shot(id<MTLTexture> src, const char *path, const int crop[4]
      if (*ready) shot(src, path, 1, crop);
  }
 +static int fg_on(void); static double fg_fixed(void);
@@ -253,13 +253,13 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +static int g_fg_owing;   // frame generation: present_now is showing a present's own picture after its generated frame (display link thread only)
  static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t ticket, const int crop[4], uint64_t ev_val, id<CAMetalDrawable> supplied, double target_ts, double latch_ts) {
      if (g_present_stall_ns) { struct timespec ts = {0, (long)g_present_stall_ns}; nanosleep(&ts, NULL); }
-@@ -21712,4 +21719,5 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
+@@ -22587,4 +22594,5 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
      }
      PD("X ser=%llu", t->serial);
 +    g_present_ser = t->serial;
      id<MTLTexture> src = tex_mtl(t);
      if (!src) { RED_ONCE(8, "present texture could not get an MTLTexture"); return 0; }
-@@ -21722,5 +21730,7 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
+@@ -22597,5 +22605,7 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
      // the display queue page-faulted (kIOGPUCommandBufferCallbackErrorPageFault) and macOS then ignored every later command buffer of the process, so the window stayed pink
      // (headless runs never present, and every game before drew into a window texture before presenting it). A commit with nothing new costs nothing
 -    res_commit();
@@ -268,7 +268,7 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +    if ((t->serial >> 61) != 1) res_commit();
      // DM_NVN_REGLUM=x0,y0,x1,y1:file (normalized coordinates): read back this region on every present and record "present sequence number, present time ns, region mean luminance, subsampled grayscale thumbnail (hex)" (diagnostic: verify that animation speed is independent of frame rate).
      // A separate command buffer is queued after this frame's rendering (the same queue executes in submit order); does not wait for the GPU and does not disturb frame pacing
-@@ -21771,5 +21781,13 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
+@@ -22646,5 +22656,13 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
      if (!supplied) g_drawable_ns += now_ns() - dt0;
      if (!dr) return 0;
 -    int alloc_i = (int)(ticket % 3);
@@ -283,28 +283,28 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +    }
      if (g_present_alloc_fence[alloc_i]) {
          pthread_mutex_lock(&g_pq_mu);
-@@ -21799,5 +21817,5 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
+@@ -22674,5 +22692,5 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
      pthread_mutex_lock(&g_pq_mu); g_pq_inflight++; pthread_mutex_unlock(&g_pq_mu);
      [g_q4 commit:buffers count:1 options:o];
 -    if (target_ts > 0) {
 +    if (target_ts > 0 && !g_fg_owing) {   // (the picture a generated frame went before: its present was sampled with that frame)
          static double leads[300], e2e[300];   // e2e: game enqueue -> system-scheduled present (including the time waiting in the queue for the display-link callback), the full span of input latency that our side can read
          static uint64_t lead_n;
-@@ -21820,5 +21838,5 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
+@@ -22695,5 +22713,5 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
  #else
      uint64_t pn = ticket;   // Record the present time by the game's present sequence number (ticket number): hle's present statistics are taken by "the game's nth present"; in the display link path the actual present count != the game's present count (old frames get merged and dropped)
 -    [dr addPresentedHandler:^(id<MTLDrawable> d) {   // Actual presentation time (the time this frame is really put on screen, CACurrentMediaTime base)
 +    if (!g_fg_owing) [dr addPresentedHandler:^(id<MTLDrawable> d) {   // Actual presentation time (the time this frame is really put on screen, CACurrentMediaTime base; for a present with a generated frame, that frame's)
          CFTimeInterval tt = d.presentedTime;
          nvn_present_history_put(&g_present_history, pn, tt > 0 ? tt : -1);
-@@ -21839,5 +21857,5 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
+@@ -22714,5 +22732,5 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
  // are necessarily ordered after that blit on the GPU queue.
  #define PQ 8
 -typedef struct { tex_t t; double period; uint64_t frame; int crop[4]; double t_in; uint64_t ev_val, snap_v, sub_v; } pq_item;   // snap_v: the snapshot copy this present shows (snap_commit_wait); sub_v: the submissions a present of the game's own texture follows (sub_commit_wait)   // t_in: the time the game handed this frame into the present queue (CACurrentMediaTime); ev_val: see g_ext_ev
 +typedef struct { tex_t t; double period; uint64_t frame; int crop[4]; double t_in; uint64_t ev_val, snap_v, sub_v, gen; } pq_item;   // gen: the serial of the frame generated before it (frame generation), 0 = none;   // snap_v: the snapshot copy this present shows (snap_commit_wait); sub_v: the submissions a present of the game's own texture follows (sub_commit_wait)   // t_in: the time the game handed this frame into the present queue (CACurrentMediaTime); ev_val: see g_ext_ev
  // External producer (the Vulkan layer, dm/gfx/vk) renders on its own queue and signals this event when a frame's rendering is done: the present of that frame waits for the value on g_q4
  static void ext_wait(uint64_t v) { if (v && g_ext_ev) [g_q4 waitForEvent:g_ext_ev value:v]; }
-@@ -21846,4 +21864,28 @@ static pq_item g_pq[PQ];
+@@ -22721,4 +22739,28 @@ static pq_item g_pq[PQ];
  static uint64_t g_pq_in;
  static double g_link_vperiod, g_link_vhalf;   // virtual ticks (link_range): seconds per counted tick (0 = every callback is a tick) and half a refresh of the screen
 +// Frame generation on the display link (DM_FRAMEGEN, see fg_on): a present whose generated frame was shown owes its own picture half its present interval later (g_fg_owe_at).
@@ -333,18 +333,18 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +static int fg_level_down(void); static _Atomic uint64_t g_fg_gpu_avg_us;
  
  @interface NvMetalDisplayLinkDelegate : NSObject <CAMetalDisplayLinkDelegate>
-@@ -21938,4 +21980,6 @@ static struct timespec link_deadline(uint64_t ns);
+@@ -22821,4 +22863,6 @@ static struct timespec link_deadline(uint64_t ns);
          next += vp;
      }
 +    { static double t_prev; double dt = tick_time - t_prev; t_prev = tick_time;   // frame generation: the interval of counted ticks (a running mean)
 +      if (dt > 0.004 && dt < 0.1) g_fg_tick = g_fg_tick > 0 ? g_fg_tick * 0.9 + dt * 0.1 : dt; }
      const int rate = mtl_link_rate();
      const double tick_period = vp > 0 ? vp : 1.0 / rate;
-@@ -21953,5 +21997,26 @@ static struct timespec link_deadline(uint64_t ns);
+@@ -22836,5 +22880,26 @@ static struct timespec link_deadline(uint64_t ns);
      pthread_mutex_lock(&g_pq_mu);
      // Checked again: the queue lock was released to publish the tick, and rescue or a mode change can take the queue away from this callback in that interval.
--    if (!g_dm_present_link || g_rescue_mode) { pthread_mutex_unlock(&g_pq_mu); return; }
-+    if (!g_dm_present_link || g_rescue_mode) { g_fg_owed = 0; pthread_mutex_unlock(&g_pq_mu); return; }
+-    if (!g_dm_present_link || g_rescue_mode || atomic_load(&g_covered)) { pthread_mutex_unlock(&g_pq_mu); return; }
++    if (!g_dm_present_link || g_rescue_mode || atomic_load(&g_covered)) { g_fg_owed = 0; pthread_mutex_unlock(&g_pq_mu); return; }
 +    // Frame generation (DM_FRAMEGEN): the present whose generated frame is on screen now shows its own picture, from half its present interval on. Not once its interval is over
 +    // and the next present waits: that one is newer
 +    if (g_fg_owed && tick_time >= g_fg_owe_at - 0.002) {
@@ -368,14 +368,14 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +    }
      // Keep a multi-tick frame on screen until its hold ends, even if the next frame is already queued.
      const int hold = g_link_hold_until > 0 && tick_time < g_link_hold_until - 0.002;
-@@ -21995,5 +22060,5 @@ static struct timespec link_deadline(uint64_t ns);
+@@ -22878,5 +22943,5 @@ static struct timespec link_deadline(uint64_t ns);
          }
      }
 -    if (g_pq_read == g_pq_in || atomic_load(&g_present_suspended)) { g_link_latch_health.prev = 0; g_link_empty++; pthread_mutex_unlock(&g_pq_mu); return; }
 +    if (g_pq_read == g_pq_in || atomic_load(&g_present_suspended)) { g_link_latch_health.prev = 0; g_link_empty++; if (!hold) g_fg_starved = 1; pthread_mutex_unlock(&g_pq_mu); return; }
      if (hold) { g_link_latch_health.prev = 0; g_link_held++; pthread_mutex_unlock(&g_pq_mu); return; }
      uint64_t first = g_pq_read + 1, ticket = g_pq_in;
-@@ -22005,4 +22070,25 @@ static struct timespec link_deadline(uint64_t ns);
+@@ -22888,4 +22953,25 @@ static struct timespec link_deadline(uint64_t ns);
      pq_item it = g_pq[(ticket - 1) % PQ]; g_link_it_tin = it.t_in;
      const double pres_gpu = g_present_gpu_s;
 +    {   // frame generation while frames drop (FG_AGAIN): it never stops; frames dropping on and on make it lighter
@@ -401,7 +401,7 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +    }
      g_pq_read = ticket;
      atomic_fetch_add(&g_link_presenting, 1);
-@@ -22026,10 +22112,14 @@ static struct timespec link_deadline(uint64_t ns);
+@@ -22909,10 +22995,14 @@ static struct timespec link_deadline(uint64_t ns);
      int submitted;
      ext_wait(it.ev_val); snap_commit_wait(it.snap_v); sub_commit_wait(it.sub_v);
 +    // Frame generation: the frame generated before this present first, for a present held 1.5 ticks or more (two at 30 fps on a 60 Hz link), its own picture after it (g_fg_owe)
@@ -417,7 +417,7 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +    if (submitted && gen) { pthread_mutex_lock(&g_pq_mu); g_fg_owe = it; g_fg_owe_tk = ticket; g_fg_owe_at = tick_time + it.period / 2; g_fg_owed = 1; pthread_mutex_unlock(&g_pq_mu); }
      atomic_fetch_sub(&g_link_presenting, 1);
      if (!submitted || atomic_load(&g_present_suspended)) {
-@@ -22144,6 +22234,11 @@ static void link_sync(void) {   // Called every frame by the game's present thre
+@@ -23034,6 +23124,11 @@ static void link_sync(void) {   // Called every frame by the game's present thre
      if (!want) { g_link_probe_pending = 0; g_link_probe_at = 0; }
      pthread_mutex_unlock(&g_pq_mu);
 -    if (!g_present_link_env && want && mtl_fps_target() == 30 && link_30hz()) want = 3;   // 30 Hz power-saving mode when the link rate is automatic
@@ -430,7 +430,7 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +    }
      if (want) front_screen_match(want == 3 ? 30 : want == 2 ? 120 : 60);   // the game's rate: a variable-refresh screen goes to a fixed-rate mode at a multiple where it has one
      static int vrr_was; int vrr = want == 1 && link_vrr_120();   // variable-refresh fullscreen that kept its mode: the 120 Hz link paces the 60 (link_vrr_120)
-@@ -22308,17 +22403,360 @@ uint64_t mtl_present_ext(uint64_t serial, double period, void *ev, uint64_t ev_v
+@@ -23203,17 +23298,360 @@ uint64_t mtl_present_ext(uint64_t serial, double period, void *ev, uint64_t ev_v
  #define SNAP_MAX 4
  // old: the slot's texture before the presented size or format last changed, resident until the slot's next use (snap_take)
 -static struct { id<MTLTexture> tex, old; uint64_t serial; _Atomic uint64_t ticket, ev; } g_snap[SNAP_MAX];
@@ -792,7 +792,7 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +}
  static void snap_commit_wait(uint64_t v) { if (v) rec_note_wait(&g_snap_cmt, v); }
  static void snap_drain(int strict) {
-@@ -22351,6 +22789,29 @@ int mtl_snap_acquire_ready(void) {
+@@ -23282,6 +23720,29 @@ int mtl_snap_acquire_ready(void) {
      return !busy && (!ev || g_snap_ev.signaledValue >= ev);
  }
 -// Copy the presented texture into the next ring slot; returns the slot's serial (0 = no snapshot: the game's texture is presented as before)
@@ -824,7 +824,7 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +static uint64_t snap_take(const tex_t *t, double period, const int crop[4], int *whole) {
      int k = (int)(atomic_load(&g_snap_next) % (uint64_t)g_snap_n);
      pthread_mutex_lock(&g_pq_mu); int busy = atomic_load(&g_snap[k].ticket) > g_pq_done; pthread_mutex_unlock(&g_pq_mu);
-@@ -22360,4 +22821,7 @@ static uint64_t snap_take(const tex_t *t) {
+@@ -23291,4 +23752,7 @@ static uint64_t snap_take(const tex_t *t) {
      // signals g_snap_ev only after all work committed before the signal, so those presents have run and it can leave the residency set
      if (g_snap[k].old) { [g_snap_res removeAllocation:g_snap[k].old]; [g_snap_res commit]; g_snap[k].old = nil; }
 +    if (g_snap[k].gen_old) { [g_snap_res removeAllocation:g_snap[k].gen_old]; [g_snap_res commit]; g_snap[k].gen_old = nil; }
@@ -832,7 +832,7 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +    g_snap[k].gen_ok = 0;
      id<MTLTexture> src = tex_mtl(t); if (!src) return 0;
      // The copy reads the source before present_now runs, so it needs the same commit as present_now: a window texture presented before any submission has used it was made just
-@@ -22373,8 +22837,18 @@ static uint64_t snap_take(const tex_t *t) {
+@@ -23304,8 +23768,18 @@ static uint64_t snap_take(const tex_t *t) {
          }
      }
 +    // With frame generation, the picture at the size it is shown at (fg_shown_size), its crop only: *whole tells the present to show all of the copy. Not with a lower-left
@@ -854,7 +854,7 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +        d.storageMode = MTLStorageModePrivate; d.usage = MTLTextureUsageShaderRead | (fg_on() ? MTLTextureUsageRenderTarget : 0);
          // The old texture stays resident (and referenced) until the slot's next use: the busy check above means its last present was committed, not that the GPU has run it,
          // and a texture removed here was sampled outside the residency set by a display command buffer still queued
-@@ -22384,19 +22858,41 @@ static uint64_t snap_take(const tex_t *t) {
+@@ -23315,19 +23789,41 @@ static uint64_t snap_take(const tex_t *t) {
          if (!g_snap[k].serial) { static _Atomic uint64_t n; g_snap[k].serial = (1ull << 61) + atomic_fetch_add(&n, 1) + 1; }
          serial_put(g_snap[k].serial, dst); g_snap[k].tex = dst;
 -        MLOG("present snapshots: ring slot %d %lux%lu format %lu", k, (unsigned long)dst.width, (unsigned long)dst.height, (unsigned long)dst.pixelFormat);
@@ -903,21 +903,21 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +        rec_t *r = rec_own_put(b, RO_COMMIT_REAL, 2); r->a[0] = o ? rec_obj(o) : 0; r->a[1] = rec_obj(cb); r->a[2] = (uintptr_t)"encode thread (snapshot copy)";
          r = rec_own_put(b, RO_SIGNAL, 1); r->a[0] = rec_obj(g_snap_ev); r->a[1] = v;
          r = rec_own_put(b, RO_NOTE, 0); r->a[0] = (uint64_t)(uintptr_t)&g_snap_cmt; r->a[1] = v;
-@@ -22404,5 +22900,5 @@ static uint64_t snap_take(const tex_t *t) {
+@@ -23335,5 +23831,5 @@ static uint64_t snap_take(const tex_t *t) {
      } else {
          pthread_mutex_lock(&g_res_commit_mu);
 -        uint64_t elapsed = q4_commit_elapsed(&cb, 1, nil);
 +        uint64_t elapsed = q4_commit_elapsed(&cb, 1, o);
          [g_q4 signalEvent:g_snap_ev value:v];
          pthread_mutex_unlock(&g_res_commit_mu);
-@@ -22416,5 +22912,5 @@ static uint64_t snap_take(const tex_t *t) {
+@@ -23347,5 +23843,5 @@ static uint64_t snap_take(const tex_t *t) {
  static uint64_t present_enqueue(const tex_t *t, double period, const int crop[4], uint64_t ev_val, uint64_t *copy) {
      atomic_store(&dm_present_ns, now_ns()); if (copy) *copy = 0;
 -    if (g_classic || atomic_load(&g_present_discard) || atomic_load(&g_present_suspended)) return 0;
 +    if (g_classic || atomic_load(&g_present_discard) || atomic_load(&g_present_suspended)) return 0;   // Ticket number 0 = no pending present; the swapchain texture acquire does not wait (g_classic: no Metal 4 queue to present on)
      // A texture whose content comes from its storage is uploaded when it is first resolved (and again when its pages change), in an upload batch only the submit thread may open.
      // Bastion fills both window textures with WriteTexels at boot (main+0x9374) and presents one before drawing into it: resolved on the present thread, the upload aborted the host.
-@@ -22433,8 +22929,8 @@ static uint64_t present_enqueue(const tex_t *t, double period, const int crop[4]
+@@ -23364,8 +23860,8 @@ static uint64_t present_enqueue(const tex_t *t, double period, const int crop[4]
      }
      if (ws_on()) { static uint64_t f0; uint64_t f = atomic_load(&g_cur_frame); if (!f0) f0 = f; else if (f >= f0 + 300) { ws_report(f, f - f0); f0 = f; } }
 -    tex_t snap; uint64_t ss = 0; int slot = 0;
@@ -929,7 +929,7 @@ index 12a48632a4b9b6c0561393210aff0837f05abfda..9505f594955c02fcceff195dddf3a405
 +        if ((ss = snap_take(t, period, crop, &whole))) { memset(&snap, 0, sizeof snap); snap.magic = MAGIC('T', 'E', 'X', 0); snap.serial = ss; t = &snap; }
      }
      if (t->serial < EXT_SERIAL) mtl_tex_pin(t->serial);   // an external texture is the present path's until mtl_ext_tex_release, which waits for its presents (the unpins find no pin)
-@@ -22452,9 +22948,12 @@ static uint64_t present_enqueue(const tex_t *t, double period, const int crop[4]
+@@ -23383,9 +23879,12 @@ static uint64_t present_enqueue(const tex_t *t, double period, const int crop[4]
      }
      pq_item *it = &g_pq[g_pq_in % PQ]; *it = (pq_item){*t, period, atomic_load(&g_cur_frame), {0}, CACurrentMediaTime(), ev_val, ss ? g_snap[slot].ev : 0, !ss && !ev_val && on_sub_thread() ? g_fence : 0};
 -    if (crop) memcpy(it->crop, crop, sizeof it->crop);   // The current frame's state is enqueued with the ticket number, rather than reading the mutable window late on the present thread
