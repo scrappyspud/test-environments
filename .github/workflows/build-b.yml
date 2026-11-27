@@ -135,6 +135,10 @@ jobs:
           sparse-checkout: .github/tools
           path: self
 
+      - name: Frame generation (MetalFX)
+        if: ${{ inputs.fg == 'metalfx' }}
+        run: python3 self/.github/tools/mfx/apply.py "$RUNNER_TEMP/nx"   # first: its patch is merged against upstream's own files, before the steps below edit them
+
       - name: Heat-adaptive render scale
         if: ${{ inputs.heat_scale }}
         run: python3 self/.github/tools/heat.py "$RUNNER_TEMP/nx/dm/gfx/nvn/hle_nvn.c"
@@ -148,10 +152,6 @@ jobs:
       - name: Lighter-scene switches
         if: ${{ inputs.lite }}
         run: python3 self/.github/tools/lite.py "$RUNNER_TEMP/nx"
-
-      - name: Frame generation (MetalFX)
-        if: ${{ inputs.fg == 'metalfx' }}
-        run: python3 self/.github/tools/mfx/apply.py "$RUNNER_TEMP/nx"
 
       - name: Frame generation
         if: ${{ inputs.fg == 'lsfg' }}
