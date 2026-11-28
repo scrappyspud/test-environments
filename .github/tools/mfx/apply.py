@@ -19,6 +19,10 @@ s = open(src).read()
 n = max(int(k) for k in re.findall(r'RED_ONCE\((\d+)', s)) + 1
 s, c = re.subn(r'static int g_red_once\[\d+\];', 'static int g_red_once[%d];' % n, s, count=1)
 assert c == 1, 'the RED_ONCE table moved upstream'
+# The present's per-ticket tables gain frame generation's own three slots (alloc_i 3-5, present_now): 3 → 6, or slot 3 reads the next table's first entry
+for name in ('g_present_alloc4', 'g_present_cb', 'g_present_uv', 'g_present_alloc_fence', 'g_present_alloc_done'):
+    s, c = re.subn(r'(static [^;\n(]*\b%s)\[3\];' % name, r'\1[6];', s, count=1)
+    assert c == 1, 'the present table %s moved upstream' % name
 open(src, 'w').write(s)
 assert 'getenv("DM_FRAMEGEN")' in s and '<<<<<<<' not in s and os.path.isfile(os.path.join(root, 'dm/gfx/msl/fgmv.metal')), 'frame generation patch incomplete'
 subprocess.run(['git', '-C', root, 'reset', '-q'])   # --3way stages its result; the build reads the working tree either way
