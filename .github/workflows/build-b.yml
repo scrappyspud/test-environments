@@ -56,10 +56,10 @@ on:
         type: boolean
         default: true
       fg:
-        description: "Frame generation: off; metalfx = Apple's MetalFX (DM_FRAMEGEN=1 in env.txt); lsfg = the older one (DM_FG=1, needs C_URL)"
+        description: "Frame generation: off; metalfx = Apple's MetalFX (DM_FRAMEGEN=1 in env.txt); lsfg = the older one (DM_FG=1, needs C_URL); metalfx-predict = metalfx plus forward prediction (DM_FRAMEGEN_PREDICT=1 adds it)"
         required: false
         type: choice
-        options: ["off", "metalfx", "lsfg"]
+        options: ["off", "metalfx", "lsfg", "metalfx-predict"]
         default: "off"
       allow_other_metal:
         description: "Allow a Metal compiler other than Xcode 27.2 if the runner lacks it (shaders may render wrong)"
@@ -136,8 +136,12 @@ jobs:
           path: self
 
       - name: Frame generation (MetalFX)
-        if: ${{ inputs.fg == 'metalfx' }}
+        if: ${{ inputs.fg == 'metalfx' || inputs.fg == 'metalfx-predict' }}
         run: python3 self/.github/tools/mfx/apply.py "$RUNNER_TEMP/nx"   # first: its patch is merged against upstream's own files, before the steps below edit them
+
+      - name: Frame generation (forward prediction)
+        if: ${{ inputs.fg == 'metalfx-predict' }}
+        run: python3 self/.github/tools/mfx/predict.py "$RUNNER_TEMP/nx"   # DM_FRAMEGEN_PREDICT=1 in env.txt; off, the frames are MetalFX's as with metalfx
 
       - name: Heat-adaptive render scale
         if: ${{ inputs.heat_scale }}
