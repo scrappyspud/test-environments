@@ -10,6 +10,7 @@ name: build-b
 #   B_DLC_URL / B2_DLC_URL       optional: the game's DLC file (packed into the build when present)
 #   PROD_KEYS           the full text of your prod.keys
 #   ARTIFACT_PASSWORD   password for the encrypted results (already set for the other workflow)
+#   SCRUB_WORDS         optional: words to hide in the public log, separated by | (e.g. the words of a game's name)
 
 on:
   workflow_dispatch:
@@ -77,10 +78,14 @@ jobs:
 
     steps:
       - name: Log scrubber
+        env:
+          SCRUB_WORDS: ${{ secrets.SCRUB_WORDS }}   # optional: extra words to hide, separated by | (case doesn't matter)
         run: |
           mkdir -p "$HOME/bin"
-          printf '%s\n' '#!/bin/sh' "exec sed -E 's/[Zz][Ee][Ll][Dd][Aa]/app/g; s/[Bb]reath[^ ]*/app/g; s/[Ww]ild/app/g; s/[Bb][Oo][Tt][Ww]/app/g; s/[Uu][Kk][Ii][Nn][Gg]/app/g; s/[Hh]yrule/app/g; s/0[0-9A-Fa-f]{15}/TID/g'" > "$HOME/bin/scrub"
+          printf '%s' "${SCRUB_WORDS:-}" > "$HOME/.scrub_words"; chmod 600 "$HOME/.scrub_words"
+          printf '%s\n' '#!/bin/sh' "sed -E 's/[Zz][Ee][Ll][Dd][Aa]/app/g; s/[Bb]reath[^ ]*/app/g; s/[Ww]ild/app/g; s/[Bb][Oo][Tt][Ww]/app/g; s/[Uu][Kk][Ii][Nn][Gg]/app/g; s/[Hh]yrule/app/g; s/0[0-9A-Fa-f]{15}/TID/g' | perl -pe 'BEGIN { open(my \$f, \"<\", \"$HOME/.scrub_words\"); my \$w = <\$f> // \"\"; \$w =~ s/\\s+\$//; my @w = grep { length } map { s/^\\s+|\\s+\$//gr } split /\\|/, \$w; \$re = @w ? join(\"|\", map { quotemeta } sort { length(\$b) <=> length(\$a) } @w) : undef } s/\$re/app/gi if defined \$re'" > "$HOME/bin/scrub"
           chmod +x "$HOME/bin/scrub"
+          echo "scrub test: $(echo 'title 0100ABCD12345000 ok' | "$HOME/bin/scrub")"
           echo "$HOME/bin" >> "$GITHUB_PATH"
 
       - name: Free disk space
