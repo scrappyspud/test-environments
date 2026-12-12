@@ -1,0 +1,162 @@
+import SwiftUI
+import UIKit
+
+struct SettingsView: View {
+    @EnvironmentObject var library: Library
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("den.lcScheme") private var lcScheme = "livecontainer"
+    @AppStorage("den.region") private var region = "GB"
+    @State private var listStatus = ""
+    @State private var busy = false
+    @State private var groupStatus = LCBridge.statusText
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("Status", value: groupStatus)
+                    Picker("Open games with", selection: $lcScheme) {
+                        Text("LiveContainer").tag("livecontainer")
+                        Text("LiveContainer2").tag("livecontainer2")
+                        Text("LiveContainer3").tag("livecontainer3")
+                    }
+                    Button("Check again") {
+                        LCBridge.refreshGroup()
+                        _ = library.syncShared(autoAddGames: true)
+                        groupStatus = LCBridge.statusText
+                    }
+                } header: { Text("LiveContainer") } footer: {
+                    Text("Den asks LiveContainer to open each game, so LiveContainer's own settings for the game (Fix File Picker and the rest) still apply. Games you convert to shared apps in LiveContainer appear here by themselves.")
+                }
+
+                Section {
+                    Picker("Region", selection: $region) {
+                        Text("UK and Europe").tag("GB")
+                        Text("United States").tag("US")
+                    }
+                    LabeledContent("Game list", value: listStatus)
+                    Button {
+                        busy = true
+                        Task {
+                            do {
+                                _ = try await GameInfoService.shared.ensureList(region: region, force: true)
+                                for g in library.games { await library.fetchInfo(for: g.id, force: true) }
+                            } catch {
+                                library.lastMessage = error.localizedDescription
+                            }
+                            busy = false
+                            refreshListStatus()
+                        }
+                    } label: {
+                        HStack {
+                            Text("Download list and refresh all details")
+                            if busy { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(busy)
+                    Button("Clear cached art") { ImageCache.clear() }
+                } header: { Text("Game details and art") } footer: {
+                    Text("Details come from the public titledb list (about 90 MB, downloaded once over Wi-Fi and refreshed every 30 days). Lookups happen only on this iPad.")
+                }
+
+                Section {
+                    ShareLink(item: library.exportURL) { Label("Export play history", systemImage: "square.and.arrow.up") }
+                    LabeledContent("Sessions recorded", value: "\(library.sessions.count)")
+                } header: { Text("Your data") } footer: {
+                    Text("Den keeps its shelf and play history in its own Documents folder, which you can also see in the Files app.")
+                }
+
+                Section("About") {
+                    LabeledContent("Version", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?")
+                    Text("Den is a home screen for your LiveContainer games, built by PAJI.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Settings")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .onAppear(perform: refreshListStatus)
+            .onChange(of: region) { _, _ in refreshListStatus() }
+        }
+    }
+
+    private func refreshListStatus() {
+        if let info = GameInfoService.shared.listInfo(region: region) {
+            let mb = Double(info.bytes) / 1_000_000
+            listStatus = String(format: "%.0f MB, %@", mb, info.date.formatted(date: .abbreviated, time: .omitted))
+        } else {
+            listStatus = "Not downloaded yet"
+        }
+    }
+}
+
+struct AddGameView: View {
+    @EnvironmentObject var library: Library
+    @Environment(\.dismiss) private var dismiss
+    @State private var shared: [SharedApp] = []
+    @State private var bundleID = ""
+    @State private var name = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if shared.isEmpty {
+                        Text("No shared apps found in LiveContainer.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(shared) { app in
+                        HStack(spacing: 12) {
+                            Group {
+                                if let p = app.iconPath, let img = UIImage(contentsOfFile: p) {
+                                    Image(uiImage: img).resizable()
+                                } else {
+                                    Image(systemName: "app.dashed").resizable().padding(8)
+                                }
+                            }
+                            .frame(width: 40, height: 40)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            VStack(alignment: .leading) {
+                                Text(app.name)
+                                Text(app.folder).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if library.games.contains(where: { $0.id == app.folder }) {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                            } else {
+                                Button("Add") {
+                                    library.add(folder: app.folder, bundleID: app.bundleID, name: app.name,
+                                                titleID: app.titleID, shared: true, lastLaunched: app.lastLaunched)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                } header: { Text("Shared apps in LiveContainer") } footer: {
+                    Text("In LiveContainer, open a game's settings and choose Convert to Shared App. It then shows up here with its icon, and nxnative games are added to the shelf by themselves.")
+                }
+
+                Section {
+                    HStack {
+                        TextField("Bundle identifier", text: $bundleID)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.body.monospaced())
+                        Button("Paste") { bundleID = UIPasteboard.general.string ?? bundleID }
+                    }
+                    TextField("Name (optional)", text: $name)
+                    Button("Add to shelf") {
+                        library.addManual(bundleID: bundleID, name: name)
+                        bundleID = ""; name = ""
+                        dismiss()
+                    }
+                    .disabled(bundleID.trimmingCharacters(in: .whitespaces).isEmpty)
+                } header: { Text("Add without moving the game") } footer: {
+                    Text("Your games can stay where they are. In LiveContainer, open the game's settings and copy its Bundle Identifier (the top row), then paste it here.")
+                }
+            }
+            .navigationTitle("Add a game")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .onAppear { shared = library.syncShared(autoAddGames: false) }
+        }
+    }
+}

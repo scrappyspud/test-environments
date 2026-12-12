@@ -1,0 +1,4 @@
+build/
+Den.xcodeproj/
+Payload/
+*.ipa

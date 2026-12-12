@@ -1,0 +1,71 @@
+name: den
+run-name: Den launcher build
+
+# Builds Den, the console-style home screen that launches games through LiveContainer.
+# No secrets and no game files: the app fetches art and details on the iPad at runtime.
+# Output: an unsigned IPA (fakesigned with its entitlements) for SideStore to sign and install.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [paji/den]
+    paths:
+      - "launcher/**"
+      - ".github/workflows/den.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: den-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode
+        run: |
+          set -euo pipefail
+          X="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sed -E 's/.*Xcode_([0-9.]+)[^/]*\.app/\1 &/' | sort -V | tail -1 | cut -d' ' -f2-)"
+          [ -n "$X" ] || X=/Applications/Xcode.app
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+
+      - name: Install tools
+        run: brew install xcodegen ldid
+
+      - name: Generate project
+        working-directory: launcher
+        run: xcodegen generate
+
+      - name: Build
+        working-directory: launcher
+        run: |
+          set -o pipefail
+          xcodebuild -project Den.xcodeproj -target Den -configuration Release -sdk iphoneos \
+            SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee "$RUNNER_TEMP/den-build.log" | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)|\*\*" || true
+          test -d build/Release-iphoneos/Den.app || { echo "::error::Den.app was not produced"; grep -n "error:" "$RUNNER_TEMP/den-build.log" | head -60; exit 1; }
+
+      - name: Package IPA
+        working-directory: launcher
+        run: |
+          set -euo pipefail
+          APP=build/Release-iphoneos/Den.app
+          ldid -SDen/Den.entitlements "$APP/Den"
+          ldid -e "$APP/Den"
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          zip -qry Den.ipa Payload
+          ls -lh Den.ipa
+          shasum -a 256 Den.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: den-ipa
+          path: launcher/Den.ipa
+          retention-days: 3
+          if-no-files-found: error

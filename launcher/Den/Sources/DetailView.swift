@@ -1,0 +1,224 @@
+import SwiftUI
+
+struct DetailView: View {
+    @EnvironmentObject var library: Library
+    @Environment(\.dismiss) private var dismiss
+    var gameID: String
+    @Binding var sheet: DenSheet?
+    @State private var editingID = ""
+    @State private var editingName = ""
+    @State private var showEdit = false
+
+    var body: some View {
+        if let game = library.games.first(where: { $0.id == gameID }) {
+            ZStack(alignment: .topTrailing) {
+                Backdrop(bannerURL: game.meta?.bannerURL)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        banner(game)
+                        header(game)
+                        yourTime(game)
+                        about(game)
+                        screenshots(game)
+                        manage(game)
+                    }
+                    .padding(.bottom, 40)
+                }
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 40, height: 40)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .padding(18)
+                .accessibilityLabel("Close")
+            }
+            .sheet(isPresented: $showEdit) { editSheet(game) }
+        } else {
+            Text("This game is no longer on the shelf.").padding()
+        }
+    }
+
+    private func banner(_ g: Game) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Rectangle().fill(Theme.bottom)
+            RemoteImage(url: g.meta?.bannerURL)
+            LinearGradient(colors: [.clear, Theme.bottom.opacity(0.9)], startPoint: .center, endPoint: .bottom)
+        }
+        .frame(height: 300)
+        .clipped()
+    }
+
+    private func header(_ g: Game) -> some View {
+        HStack(alignment: .bottom, spacing: 18) {
+            GameArt(game: g)
+                .frame(width: 120, height: 120)
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Theme.ink, lineWidth: 3))
+                .shadow(radius: 12, y: 6)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(g.displayName).font(Theme.rounded(32, .bold)).foregroundStyle(Theme.ink).lineLimit(2)
+                Text(subtitle(g)).font(Theme.rounded(16, .medium)).foregroundStyle(Theme.inkSoft)
+                Button { library.launch(g); dismiss() } label: {
+                    Label("Play", systemImage: "play.fill")
+                        .font(Theme.rounded(18, .bold)).foregroundStyle(Theme.accentInk)
+                        .padding(.horizontal, 24).padding(.vertical, 10)
+                        .background(Theme.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, -80)
+    }
+
+    private func subtitle(_ g: Game) -> String {
+        var parts: [String] = []
+        if let p = g.meta?.publisher { parts.append(p) }
+        if let r = g.meta?.releaseText { parts.append(r) }
+        if let n = g.meta?.players { parts.append(n == 1 ? "1 player" : "Up to \(n) players") }
+        if !(g.meta?.categories.isEmpty ?? true) { parts.append(g.meta!.categories.prefix(3).joined(separator: ", ")) }
+        return parts.isEmpty ? "No details yet" : parts.joined(separator: "  ·  ")
+    }
+
+    private func yourTime(_ g: Game) -> some View {
+        let s = library.sessions(for: g.id)
+        let total = s.reduce(0) { $0 + $1.duration }
+        let longest = s.map(\.duration).max() ?? 0
+        let avg = s.isEmpty ? 0 : total / Double(s.count)
+        let first = s.map(\.start).min()
+        return Card {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Your time").font(Theme.rounded(20, .bold)).foregroundStyle(Theme.ink)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                    StatBox(title: "Total", value: total > 0 ? Stats.durationText(total) : "None yet")
+                    StatBox(title: "Sessions", value: "\(s.count)")
+                    StatBox(title: "Longest", value: longest > 0 ? Stats.durationText(longest) : "None yet")
+                    StatBox(title: "Average", value: avg > 0 ? Stats.durationText(avg) : "None yet")
+                    StatBox(title: "Last played", value: Stats.relative(library.lastPlayed(g.id)))
+                    StatBox(title: "First played", value: first.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "Not yet")
+                }
+                if let fun = Stats.funComparison(total) {
+                    Text(fun).font(Theme.rounded(15, .medium)).foregroundStyle(Theme.accent)
+                }
+            }
+        }
+        .padding(.horizontal, 28)
+    }
+
+    @ViewBuilder private func about(_ g: Game) -> some View {
+        if let text = g.meta?.summary {
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("About").font(Theme.rounded(20, .bold)).foregroundStyle(Theme.ink)
+                    if let intro = g.meta?.intro {
+                        Text(intro).font(Theme.rounded(16, .semibold)).foregroundStyle(Theme.ink)
+                    }
+                    Text(text).font(Theme.rounded(16)).foregroundStyle(Theme.inkSoft)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 28)
+        } else if library.fetchingIDs.contains(g.id) {
+            HStack { ProgressView(); Text("Fetching details…").foregroundStyle(Theme.inkSoft) }
+                .padding(.horizontal, 28)
+        }
+    }
+
+    @ViewBuilder private func screenshots(_ g: Game) -> some View {
+        if let shots = g.meta?.screenshots, !shots.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Screenshots").font(Theme.rounded(20, .bold)).foregroundStyle(Theme.ink).padding(.horizontal, 28)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(shots, id: \.self) { url in
+                            RemoteImage(url: url)
+                                .frame(width: 400, height: 225)
+                                .background(Theme.card)
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        }
+                    }
+                    .padding(.horizontal, 28)
+                }
+            }
+        }
+    }
+
+    private func manage(_ g: Game) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Manage").font(Theme.rounded(20, .bold)).foregroundStyle(Theme.ink)
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await library.fetchInfo(for: g.id, force: true) }
+                    } label: { Label("Refresh details", systemImage: "arrow.clockwise") }
+                    Button {
+                        editingID = g.titleID ?? ""
+                        editingName = g.customName ?? ""
+                        showEdit = true
+                    } label: { Label("Edit name or title ID", systemImage: "pencil") }
+                    Spacer()
+                    Button(role: .destructive) {
+                        library.remove(g.id); dismiss()
+                    } label: { Label("Remove", systemImage: "minus.circle") }
+                }
+                .buttonStyle(.bordered)
+                Text("LiveContainer folder: \(g.id)\(g.isShared ? "  ·  shared" : "")")
+                    .font(.footnote.monospaced()).foregroundStyle(Theme.inkSoft)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(.horizontal, 28)
+    }
+
+    private func editSheet(_ g: Game) -> some View {
+        NavigationStack {
+            Form {
+                Section("Name on the shelf") {
+                    TextField("Leave empty to use the fetched name", text: $editingName)
+                }
+                Section {
+                    TextField("16 characters, e.g. 0100ABCD12345000", text: $editingID)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .font(.body.monospaced())
+                } header: { Text("Title ID") } footer: {
+                    Text("Used only to look up art and details on this iPad.")
+                }
+            }
+            .navigationTitle("Edit")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showEdit = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        let id = editingID.trimmingCharacters(in: .whitespaces).uppercased()
+                        let name = editingName.trimmingCharacters(in: .whitespaces)
+                        library.update(g.id) {
+                            $0.titleID = id.isEmpty ? nil : id
+                            $0.customName = name.isEmpty ? nil : name
+                        }
+                        showEdit = false
+                        Task { await library.fetchInfo(for: g.id, force: true) }
+                    }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+struct StatBox: View {
+    var title: String
+    var value: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(Theme.rounded(13, .semibold)).foregroundStyle(Theme.inkSoft)
+            Text(value).font(Theme.rounded(19, .bold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}

@@ -1,0 +1,450 @@
+import SwiftUI
+import Charts
+
+enum DenSheet: Identifiable, Equatable {
+    case details(String), stats, settings, add
+    var id: String {
+        switch self {
+        case .details(let g): return "details-\(g)"
+        case .stats: return "stats"
+        case .settings: return "settings"
+        case .add: return "add"
+        }
+    }
+}
+
+struct HomeView: View {
+    @EnvironmentObject var library: Library
+    @EnvironmentObject var controller: ControllerInput
+    @State private var sheet: DenSheet?
+    @State private var toast: String?
+
+    var body: some View {
+        ZStack {
+            Backdrop(bannerURL: library.focused?.meta?.bannerURL)
+            if library.games.isEmpty {
+                EmptyShelf(sheet: $sheet)
+            } else {
+                content
+            }
+            toastView
+        }
+        .sheet(item: $sheet) { s in
+            Group {
+                switch s {
+                case .details(let id): DetailView(gameID: id, sheet: $sheet)
+                case .stats: StatsView()
+                case .settings: SettingsView()
+                case .add: AddGameView()
+                }
+            }
+            .environmentObject(library)
+            .environmentObject(controller)
+            .preferredColorScheme(.dark)
+            .tint(Theme.accent)
+        }
+        .onAppear { controller.onEvent = handle }
+        .onChange(of: library.lastMessage) { _, msg in
+            guard let msg else { return }
+            withAnimation(.spring) { toast = msg }
+            library.lastMessage = nil
+            Task {
+                try? await Task.sleep(for: .seconds(5))
+                withAnimation(.easeOut) { if toast == msg { toast = nil } }
+            }
+        }
+    }
+
+    private var content: some View {
+        GeometryReader { geo in
+            let compact = geo.size.width < 700
+            VStack(alignment: .leading, spacing: compact ? 14 : 20) {
+                TopBar(sheet: $sheet)
+                Spacer(minLength: 0)
+                if let g = library.focused {
+                    Hero(game: g, compact: compact)
+                }
+                Shelf(tile: compact ? 130 : 176, sheet: $sheet)
+                ActionRow(sheet: $sheet)
+                WeekStrip(compact: compact)
+            }
+            .padding(.horizontal, compact ? 18 : 40)
+            .padding(.vertical, compact ? 14 : 26)
+        }
+    }
+
+    @ViewBuilder private var toastView: some View {
+        if let toast {
+            VStack {
+                Text(toast)
+                    .font(Theme.rounded(16, .medium))
+                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Theme.cardStroke))
+                    .padding(.top, 18)
+                    .onTapGesture { withAnimation { self.toast = nil } }
+                Spacer()
+            }
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    private func handle(_ e: ControllerInput.Event) {
+        if sheet != nil {
+            if e == .b { sheet = nil }
+            return
+        }
+        switch e {
+        case .left: library.focus(offset: -1)
+        case .right: library.focus(offset: 1)
+        case .a: if let g = library.focused { library.launch(g) }
+        case .x, .y: if let g = library.focused { sheet = .details(g.id) }
+        case .menu: sheet = .stats
+        default: break
+        }
+    }
+}
+
+// MARK: - Top bar
+
+struct TopBar: View {
+    @EnvironmentObject var library: Library
+    @EnvironmentObject var controller: ControllerInput
+    @Binding var sheet: DenSheet?
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text("Den")
+                .font(Theme.rounded(26, .heavy))
+                .foregroundStyle(Theme.ink)
+            Text(greeting)
+                .font(Theme.rounded(17, .medium))
+                .foregroundStyle(Theme.inkSoft)
+            Spacer()
+            if controller.connected {
+                Image(systemName: "gamecontroller.fill")
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityLabel("Controller connected")
+            }
+            TimelineView(.everyMinute) { ctx in
+                Text(ctx.date.formatted(date: .omitted, time: .shortened))
+                    .font(Theme.rounded(17, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .monospacedDigit()
+            }
+            BatteryBadge()
+        }
+    }
+
+    private var greeting: String {
+        let h = Calendar.current.component(.hour, from: Date())
+        switch h {
+        case 5..<12: return "Good morning, Sir"
+        case 12..<17: return "Good afternoon, Sir"
+        case 17..<22: return "Good evening, Sir"
+        default: return "Late one tonight, Sir"
+        }
+    }
+}
+
+struct BatteryBadge: View {
+    @State private var level: Float = -1
+    @State private var charging = false
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: charging ? "battery.100percent.bolt" : symbol)
+            if level >= 0 { Text("\(Int(level * 100))%").monospacedDigit() }
+        }
+        .font(Theme.rounded(15, .medium))
+        .foregroundStyle(Theme.inkSoft)
+        .onAppear(perform: read)
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in read() }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in read() }
+    }
+    private var symbol: String {
+        switch level {
+        case ..<0: return "battery.50percent"
+        case ..<0.15: return "battery.0percent"
+        case ..<0.4: return "battery.25percent"
+        case ..<0.65: return "battery.50percent"
+        case ..<0.9: return "battery.75percent"
+        default: return "battery.100percent"
+        }
+    }
+    private func read() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        level = UIDevice.current.batteryLevel
+        let s = UIDevice.current.batteryState
+        charging = s == .charging || s == .full
+    }
+}
+
+// MARK: - Hero
+
+struct Hero: View {
+    @EnvironmentObject var library: Library
+    var game: Game
+    var compact: Bool
+
+    var body: some View {
+        let total = library.totalTime(game.id)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(game.displayName)
+                .font(Theme.rounded(compact ? 30 : 46, .bold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+                .id(game.id)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            HStack(spacing: 8) {
+                Pill(icon: "hourglass", text: total > 0 ? Stats.durationText(total) : "Fresh on the shelf")
+                Pill(icon: "clock.arrow.circlepath", text: Stats.relative(library.lastPlayed(game.id)))
+                if let m = Stats.milestone(for: total) {
+                    Pill(icon: "rosette", text: m)
+                }
+                if library.fetchingIDs.contains(game.id) {
+                    ProgressView().tint(Theme.ink).padding(.leading, 4)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: game.id)
+    }
+}
+
+// MARK: - Shelf
+
+struct Shelf: View {
+    @EnvironmentObject var library: Library
+    var tile: CGFloat
+    @Binding var sheet: DenSheet?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: tile * 0.14) {
+                    ForEach(library.games) { g in
+                        ShelfTile(game: g, size: tile, focused: g.id == library.focused?.id)
+                            .id(g.id)
+                            .onTapGesture {
+                                if g.id == library.focused?.id {
+                                    library.launch(g)
+                                } else {
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { library.focusedID = g.id }
+                                }
+                            }
+                            .contextMenu {
+                                Button { library.launch(g) } label: { Label("Play", systemImage: "play.fill") }
+                                Button { sheet = .details(g.id) } label: { Label("Details", systemImage: "info.circle") }
+                                Button { library.move(g.id, by: -1) } label: { Label("Move left", systemImage: "arrow.left") }
+                                Button { library.move(g.id, by: 1) } label: { Label("Move right", systemImage: "arrow.right") }
+                                Button(role: .destructive) { library.remove(g.id) } label: { Label("Remove from Den", systemImage: "minus.circle") }
+                            }
+                    }
+                    AddTile(size: tile) { sheet = .add }
+                }
+                .padding(.vertical, tile * 0.12)
+                .padding(.horizontal, 6)
+            }
+            .onChange(of: library.focusedID) { _, id in
+                guard let id else { return }
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+        .frame(height: tile * 1.3)
+    }
+}
+
+struct ShelfTile: View {
+    var game: Game
+    var size: CGFloat
+    var focused: Bool
+
+    var body: some View {
+        GameArt(game: game)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
+                    .stroke(focused ? Theme.ink : Color.white.opacity(0.12), lineWidth: focused ? 4 : 1)
+            )
+            .shadow(color: focused ? Theme.accent.opacity(0.45) : .black.opacity(0.25), radius: focused ? 22 : 8, y: focused ? 10 : 4)
+            .scaleEffect(focused ? 1.1 : 0.94)
+            .opacity(focused ? 1 : 0.82)
+            .animation(.spring(response: 0.3, dampingFraction: 0.75), value: focused)
+            .accessibilityLabel(game.displayName)
+    }
+}
+
+struct AddTile: View {
+    var size: CGFloat
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                Image(systemName: "plus")
+                    .font(.system(size: size * 0.22, weight: .semibold))
+                    .foregroundStyle(Theme.inkSoft)
+            }
+            .frame(width: size * 0.7, height: size * 0.7)
+            .frame(width: size * 0.8, height: size)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add a game")
+    }
+}
+
+// MARK: - Actions
+
+struct ActionRow: View {
+    @EnvironmentObject var library: Library
+    @EnvironmentObject var controller: ControllerInput
+    @Binding var sheet: DenSheet?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                if let g = library.focused { library.launch(g) }
+            } label: {
+                HStack(spacing: 8) {
+                    if controller.connected { ButtonGlyph(letter: "A", dark: true) } else { Image(systemName: "play.fill") }
+                    Text("Play")
+                }
+                .font(Theme.rounded(20, .bold))
+                .foregroundStyle(Theme.accentInk)
+                .padding(.horizontal, 28).padding(.vertical, 13)
+                .background(Theme.accent, in: Capsule())
+                .shadow(color: Theme.accent.opacity(0.4), radius: 12, y: 4)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                if let g = library.focused { sheet = .details(g.id) }
+            } label: {
+                HStack(spacing: 8) {
+                    if controller.connected { ButtonGlyph(letter: "X", dark: false) } else { Image(systemName: "info.circle") }
+                    Text("Details")
+                }
+                .font(Theme.rounded(18, .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 22).padding(.vertical, 12)
+                .background(Color.white.opacity(0.14), in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+            RoundIcon(icon: "chart.bar.fill", label: "Stats") { sheet = .stats }
+            RoundIcon(icon: "gearshape.fill", label: "Settings") { sheet = .settings }
+        }
+    }
+}
+
+struct ButtonGlyph: View {
+    var letter: String
+    var dark: Bool
+    var body: some View {
+        Text(letter)
+            .font(Theme.rounded(13, .heavy))
+            .frame(width: 22, height: 22)
+            .foregroundStyle(dark ? Theme.accent : Theme.bottom)
+            .background(dark ? Theme.accentInk : Theme.ink, in: Circle())
+    }
+}
+
+struct RoundIcon: View {
+    var icon: String
+    var label: String
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 48, height: 48)
+                .background(Color.white.opacity(0.14), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+// MARK: - This week
+
+struct WeekStrip: View {
+    @EnvironmentObject var library: Library
+    var compact: Bool
+
+    var body: some View {
+        let week = Stats.dailyTotals(library.sessions, days: 7)
+        let weekTotal = week.reduce(0) { $0 + $1.seconds }
+        let streak = Stats.streak(library.sessions)
+        Card(padding: 14) {
+            HStack(alignment: .center, spacing: 20) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("This week").font(Theme.rounded(14, .semibold)).foregroundStyle(Theme.inkSoft)
+                    Text(weekTotal > 0 ? Stats.durationText(weekTotal) : "Nothing yet")
+                        .font(Theme.rounded(22, .bold)).foregroundStyle(Theme.ink)
+                }
+                .frame(minWidth: 120, alignment: .leading)
+                Chart(week) { d in
+                    BarMark(x: .value("Day", d.day, unit: .day), y: .value("Minutes", d.minutes))
+                        .foregroundStyle(Calendar.current.isDateInToday(d.day) ? Theme.accent : Theme.ink.opacity(0.55))
+                        .cornerRadius(4)
+                }
+                .chartYAxis(.hidden)
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .day)) { _ in
+                        AxisValueLabel(format: .dateTime.weekday(.narrow)).foregroundStyle(Theme.inkSoft)
+                    }
+                }
+                .frame(height: compact ? 54 : 64)
+                if !compact {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Label("\(streak) day\(streak == 1 ? "" : "s")", systemImage: "flame.fill")
+                            .font(Theme.rounded(18, .bold))
+                            .foregroundStyle(streak > 0 ? Theme.accent : Theme.inkSoft)
+                        Text("streak").font(Theme.rounded(13, .medium)).foregroundStyle(Theme.inkSoft)
+                    }
+                    .frame(minWidth: 90, alignment: .trailing)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Empty shelf
+
+struct EmptyShelf: View {
+    @Binding var sheet: DenSheet?
+    var body: some View {
+        VStack(spacing: 22) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.system(size: 54, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+            Text("Your shelf is empty, Sir")
+                .font(Theme.rounded(32, .bold)).foregroundStyle(Theme.ink)
+            Text("Add a game from LiveContainer and Den will fetch its art and details, then keep track of your playtime.")
+                .font(Theme.rounded(17)).foregroundStyle(Theme.inkSoft)
+                .multilineTextAlignment(.center).frame(maxWidth: 520)
+            HStack(spacing: 12) {
+                Button { sheet = .add } label: {
+                    Label("Add a game", systemImage: "plus")
+                        .font(Theme.rounded(19, .bold)).foregroundStyle(Theme.accentInk)
+                        .padding(.horizontal, 24).padding(.vertical, 12)
+                        .background(Theme.accent, in: Capsule())
+                }
+                Button { sheet = .settings } label: {
+                    Label("Settings", systemImage: "gearshape")
+                        .font(Theme.rounded(17, .semibold)).foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(30)
+    }
+}
