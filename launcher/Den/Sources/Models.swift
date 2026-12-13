@@ -69,6 +69,8 @@ struct PlaySession: Codable, Identifiable, Hashable {
 struct PendingLaunch: Codable {
     var gameID: String
     var start: Date
+    /// Set by the "End play session" Shortcuts action when LiveContainer closes.
+    var end: Date? = nil
 }
 
 enum TitleID {
@@ -275,9 +277,10 @@ final class Library: ObservableObject {
         guard let d = UserDefaults.standard.data(forKey: pendingKey),
               let p = try? JSONDecoder().decode(PendingLaunch.self, from: d) else { return }
         UserDefaults.standard.removeObject(forKey: pendingKey)
-        let length = now.timeIntervalSince(p.start)
+        let stop = min(p.end ?? now, now)
+        let length = stop.timeIntervalSince(p.start)
         guard length >= minSession else { return }
-        let end = length > maxSession ? p.start.addingTimeInterval(maxSession) : now
+        let end = length > maxSession ? p.start.addingTimeInterval(maxSession) : stop
         sessions.append(PlaySession(gameID: p.gameID, start: p.start, end: end))
         save()
         let mins = Int(end.timeIntervalSince(p.start) / 60)

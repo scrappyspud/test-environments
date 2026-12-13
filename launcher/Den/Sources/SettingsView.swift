@@ -38,6 +38,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    LabeledContent("Last auto-stop", value: AutoStop.lastRun.map { Stats.relative($0) } ?? "Never yet")
+                    Text("1. Open the Shortcuts app and go to Automation, then tap +.\n2. Pick App, choose LiveContainer, tick \"Is Closed\" (untick \"Is Opened\") and pick \"Run Immediately\".\n3. Tap Next, then New Blank Automation, add the action \"End play session\" (search Den), and tap Done.")
+                        .font(.footnote)
+                } header: { Text("Auto-stop playtime") } footer: {
+                    Text("With this set up, swiping a game away stops the clock straight away, so you don't need to open Den. Other LiveContainer apps aren't affected: the action only acts on a game you started from Den. If you use LiveContainer2 or 3 for games, pick that app instead.")
+                }
+
+                Section {
                     LabeledContent("Status", value: groupStatus)
                     Picker("Open games with", selection: $lcScheme) {
                         Text("LiveContainer").tag("livecontainer")
