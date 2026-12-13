@@ -3,6 +3,9 @@ import SwiftUI
 struct DetailView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var controller: ControllerInput
+    @EnvironmentObject var drive: GameDrive
+    @State private var linking = false
+    @State private var linkError: String?
     @Environment(\.dismiss) private var dismiss
     var gameID: String
     @Binding var sheet: DenSheet?
@@ -17,6 +20,7 @@ struct DetailView: View {
                     VStack(alignment: .leading, spacing: 22) {
                         banner(game)
                         header(game)
+                        driveCard(game)
                         yourTime(game)
                         about(game)
                         screenshots(game)
@@ -35,7 +39,7 @@ struct DetailView: View {
                 .accessibilityLabel("Close")
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { Backdrop(bannerURL: game.meta?.bannerURL) }
+            .background { Backdrop(bannerURL: game.heroURL) }
             .sheet(isPresented: $showEdit) { editSheet(game) }
         } else {
             Text("This game is no longer on the shelf.").padding()
@@ -45,7 +49,7 @@ struct DetailView: View {
     private func banner(_ g: Game) -> some View {
         ZStack(alignment: .bottomLeading) {
             Rectangle().fill(Theme.bottom)
-            RemoteImage(url: g.meta?.bannerURL)
+            RemoteImage(url: g.heroURL)
             LinearGradient(colors: [.clear, Theme.bottom.opacity(0.9)], startPoint: .center, endPoint: .bottom)
         }
         .frame(maxWidth: .infinity)
@@ -60,11 +64,11 @@ struct DetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Theme.ink, lineWidth: 3))
                 .shadow(radius: 12, y: 6)
-                .onTapGesture { library.launch(g); dismiss() }   // tapping the art plays too
+                .onTapGesture { if library.launch(g) { dismiss() } }   // tapping the art plays too
             VStack(alignment: .leading, spacing: 8) {
                 Text(g.displayName).font(Theme.rounded(32, .bold)).foregroundStyle(Theme.ink).lineLimit(2)
                 Text(subtitle(g)).font(Theme.rounded(16, .medium)).foregroundStyle(Theme.inkSoft)
-                Button { library.launch(g); dismiss() } label: {
+                Button { if library.launch(g) { dismiss() } } label: {
                     HStack(spacing: 8) {
                         if controller.connected { ButtonGlyph(letter: "A", dark: true) } else { Image(systemName: "play.fill") }
                         Text("Play")
@@ -150,6 +154,56 @@ struct DetailView: View {
                     .padding(.horizontal, 28)
                 }
             }
+        }
+    }
+
+    private func driveCard(_ g: Game) -> some View {
+        let r = drive.readiness(for: g)
+        let img = drive.image(for: g)
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label(r.label, systemImage: r.icon)
+                        .font(Theme.rounded(18, .bold))
+                        .foregroundStyle(r.blocks ? Color(red: 0.98, green: 0.6, blue: 0.5) : Theme.ink)
+                    Spacer()
+                    Toggle("Needs Game Drive", isOn: Binding(
+                        get: { g.needsDrive ?? (g.titleID != nil) },
+                        set: { v in library.update(g.id) { $0.needsDrive = v } }
+                    ))
+                    .fixedSize()
+                    .font(Theme.rounded(15, .medium))
+                }
+                if let img {
+                    Text("Game file: \(img.path)  ·  \(ByteCountFormatter.string(fromByteCount: img.size, countStyle: .file))\(img.sidecar != nil ? "  ·  has its ID file" : "")")
+                        .font(.footnote.monospaced()).foregroundStyle(Theme.inkSoft)
+                }
+                if drive.isConnected {
+                    HStack(spacing: 10) {
+                        Button { linking = true } label: { Label(img == nil ? "Link game file" : "Change game file", systemImage: "link") }
+                        if drive.links[g.id] != nil {
+                            Button(role: .destructive) { drive.unlink(g) } label: { Label("Unlink", systemImage: "link.badge.plus") }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if let linkError { Text(linkError).font(.footnote).foregroundStyle(.red) }
+                if g.fromDrive == true {
+                    Text("Added from your Game Drive. If Play only opens LiveContainer, this game isn't installed there yet.")
+                        .font(.footnote).foregroundStyle(Theme.inkSoft)
+                }
+            }
+        }
+        .padding(.horizontal, 28)
+        .confirmationDialog("Which file on the drive is this game's?", isPresented: $linking, titleVisibility: .visible) {
+            ForEach(drive.unlinkedImages(excluding: g)) { img in
+                Button("\(img.path) (\(ByteCountFormatter.string(fromByteCount: img.size, countStyle: .file)))") {
+                    Task { linkError = await drive.link(img, to: g) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Den remembers the file's fingerprint and only lets the game start when that exact file is on the drive.")
         }
     }
 

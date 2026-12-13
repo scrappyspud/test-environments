@@ -312,8 +312,15 @@ jobs:
           R="$(find "${GAME_DIR:-/nonexistent}" -path '*/extract/*' -name 'RomFS.img' -print -quit 2>/dev/null)"
           if [ "${{ inputs.romfs_mode }}" = "separate" ] && [ -n "$R" ]; then
             echo "game image: $(du -h "$R" | cut -f1)"
+            # the build's romfs.id goes beside the image: keep both in one folder on the Game Drive, and Den
+            # matches the file to its game by it (the file is never printed: it names the game)
+            T="$RUNNER_TEMP/rid"; mkdir -p "$T"; F=""
+            for ipa in "$RUNNER_TEMP"/out/*.ipa; do
+              unzip -p "$ipa" 'Payload/*.app/romfs.id' > "$T/romfs.id" 2>/dev/null && [ -s "$T/romfs.id" ] && { F="$T/romfs.id"; break; }
+            done
+            [ -n "$F" ] && echo "game drive ID file: included" || echo "game drive ID file: not in this build"
             # stored, not compressed (the image is already packed); 1.9 GB volumes for easier downloads
-            7zz a -p"$PW" -mhe=on -mx=0 -v1900m "$RUNNER_TEMP/data.7z" "$R" >/dev/null
+            7zz a -p"$PW" -mhe=on -mx=0 -v1900m "$RUNNER_TEMP/data.7z" "$R" ${F:+"$F"} >/dev/null
             ls -lh "$RUNNER_TEMP"/data.7z.*
           fi
           rm -rf "$RUNNER_TEMP/keys"
@@ -340,4 +347,4 @@ jobs:
 
       - name: Clean up
         if: always()
-        run: rm -rf "$RUNNER_TEMP/work" "$RUNNER_TEMP/stage" "$RUNNER_TEMP/keys" "$RUNNER_TEMP"/*.7z*
+        run: rm -rf "$RUNNER_TEMP/work" "$RUNNER_TEMP/stage" "$RUNNER_TEMP/keys" "$RUNNER_TEMP/rid" "$RUNNER_TEMP"/*.7z*

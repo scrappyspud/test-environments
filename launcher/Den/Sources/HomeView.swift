@@ -22,7 +22,6 @@ struct HomeView: View {
     @EnvironmentObject var drive: GameDrive
     @State private var sheet: DenSheet?
     @State private var toast: String?
-    @State private var brightTop = false   // the banner behind the top bar is light: use dark text
 
     var body: some View {
         ZStack {
@@ -36,8 +35,8 @@ struct HomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             ZStack {
-                Backdrop(bannerURL: library.focused?.meta?.bannerURL)
-                if !library.games.isEmpty { HeroBanner(url: library.focused?.meta?.bannerURL, brightTop: brightTop) }
+                Backdrop(bannerURL: library.focused?.heroURL)
+                if !library.games.isEmpty { HeroBanner(slides: library.focused?.heroSlides ?? []) }
             }
         }
         // Details and stats cover the whole screen, console style; settings and adding stay as sheets.
@@ -48,6 +47,7 @@ struct HomeView: View {
                 default: StatsView()
                 }
             }
+            .statusBarHidden(true)
             .environmentObject(library)
             .environmentObject(controller)
             .environmentObject(drive)
@@ -68,13 +68,9 @@ struct HomeView: View {
             .tint(Theme.accent)
         }
         .onAppear { controller.onEvent = handle }
-        .task(id: library.focused?.meta?.bannerURL) {
-            guard let s = library.focused?.meta?.bannerURL, let u = URL(string: s),
-                  let img = await ImageCache.load(u), let b = ImageCache.topBrightness(img) else {
-                withAnimation { brightTop = false }; return
-            }
-            withAnimation(.easeInOut(duration: 0.4)) { brightTop = b > 0.62 }
-        }
+        .statusBarHidden(true)   // Den shows its own time and battery
+        .onAppear { library.importFromDrive(drive.titlesOnDrive) }
+        .onChange(of: drive.titlesOnDrive) { _, titles in library.importFromDrive(titles) }
         .onChange(of: sheet) { old, new in
             if new == nil, old != nil { UISound.back.play() } else if new != nil, old == nil { UISound.select.play() }
         }
@@ -109,7 +105,7 @@ struct HomeView: View {
         GeometryReader { geo in
             let compact = geo.size.width < 700
             VStack(alignment: .leading, spacing: compact ? 14 : 20) {
-                TopBar(sheet: $sheet, brightTop: brightTop && !library.games.isEmpty)
+                TopBar(sheet: $sheet)
                 Spacer(minLength: 0)
                 if let g = library.focused {
                     Hero(game: g, compact: compact)
@@ -147,9 +143,8 @@ struct HomeView: View {
                 sheet = nil
             case (.details(let id), .a):
                 // A on a game's page plays it, wherever the focus is
-                if let g = library.games.first(where: { $0.id == id }) {
+                if let g = library.games.first(where: { $0.id == id }), library.launch(g) {
                     sheet = nil
-                    library.launch(g)
                 }
             default:
                 break
@@ -172,38 +167,42 @@ struct TopBar: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var controller: ControllerInput
     @Binding var sheet: DenSheet?
-    var brightTop: Bool
     @AppStorage("den.playerName") private var playerName = ""   // redraws the greeting when it changes
 
-    private var ink: Color { brightTop ? Color(red: 0.11, green: 0.12, blue: 0.16) : Theme.ink }
-    private var inkSoft: Color { ink.opacity(0.78) }
+    private let ink = Theme.ink
+    private var inkSoft: Color { ink.opacity(0.8) }
 
+    // Both groups sit on dark frosted glass, so they read on any art, however busy.
     var body: some View {
         HStack(spacing: 14) {
-            Text("Den")
-                .font(Theme.rounded(26, .heavy))
-                .foregroundStyle(ink)
-            Text(greeting)
-                .font(Theme.rounded(17, .medium))
-                .foregroundStyle(inkSoft)
-            Spacer()
-            DriveBadge(ink: ink)
-                .onTapGesture { sheet = .settings }
-            if controller.connected {
-                Image(systemName: "gamecontroller.fill")
-                    .foregroundStyle(brightTop ? ink : Theme.accent)
-                    .accessibilityLabel("Controller connected")
-            }
-            TimelineView(.everyMinute) { ctx in
-                Text(ctx.date.formatted(date: .omitted, time: .shortened))
-                    .font(Theme.rounded(17, .semibold))
+            HStack(spacing: 12) {
+                Text("Den")
+                    .font(Theme.rounded(24, .heavy))
                     .foregroundStyle(ink)
-                    .monospacedDigit()
+                Text(greeting)
+                    .font(Theme.rounded(16, .medium))
+                    .foregroundStyle(inkSoft)
             }
-            BatteryBadge(ink: inkSoft)
+            .glassBar()
+            Spacer()
+            HStack(spacing: 14) {
+                DriveBadge(ink: ink)
+                    .onTapGesture { sheet = .settings }
+                if controller.connected {
+                    Image(systemName: "gamecontroller.fill")
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityLabel("Controller connected")
+                }
+                TimelineView(.everyMinute) { ctx in
+                    Text(ctx.date.formatted(date: .omitted, time: .shortened))
+                        .font(Theme.rounded(16, .semibold))
+                        .foregroundStyle(ink)
+                        .monospacedDigit()
+                }
+                BatteryBadge(ink: inkSoft)
+            }
+            .glassBar()
         }
-        .shadow(color: (brightTop ? Color.white : Color.black).opacity(0.35), radius: 6)
-        .animation(.easeInOut(duration: 0.4), value: brightTop)
     }
 
     private var greeting: String {
@@ -254,6 +253,7 @@ struct BatteryBadge: View {
 
 struct Hero: View {
     @EnvironmentObject var library: Library
+    @EnvironmentObject var drive: GameDrive
     var game: Game
     var compact: Bool
 
@@ -265,6 +265,10 @@ struct Hero: View {
                 Pill(icon: "clock.arrow.circlepath", text: Stats.relative(library.lastPlayed(game.id)))
                 if let m = Stats.milestone(for: total) {
                     Pill(icon: "rosette", text: m)
+                }
+                let r = drive.readiness(for: game)
+                if r != .notRequired {
+                    Pill(icon: r.icon, text: r.label)
                 }
                 if library.fetchingIDs.contains(game.id) {
                     ProgressView().tint(Theme.ink).padding(.leading, 4)
@@ -279,6 +283,7 @@ struct Hero: View {
 
 struct Shelf: View {
     @EnvironmentObject var library: Library
+    @EnvironmentObject var drive: GameDrive
     var tile: CGFloat
     @Binding var sheet: DenSheet?
     private var inset: CGFloat { tile * 0.22 }   // the focused tile grows 10% and casts a glow
@@ -288,7 +293,8 @@ struct Shelf: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: tile * 0.14) {
                     ForEach(library.games) { g in
-                        ShelfTile(game: g, size: tile, focused: g.id == library.focused?.id)
+                        ShelfTile(game: g, size: tile, focused: g.id == library.focused?.id,
+                                  blocked: drive.readiness(for: g).blocks)
                             .id(g.id)
                             .onTapGesture {
                                 if g.id == library.focused?.id {
@@ -324,8 +330,10 @@ struct Shelf: View {
 
 /// The selected game's banner, sharp across the top of the screen and fading into the backdrop.
 struct HeroBanner: View {
-    var url: String?
-    var brightTop: Bool
+    var slides: [String]
+    @State private var index = 0
+    private var url: String? { slides.isEmpty ? nil : slides[index % slides.count] }
+
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
@@ -343,14 +351,25 @@ struct HeroBanner: View {
                         .transition(.opacity)
                 }
                 // keeps the top bar readable over bright art
-                LinearGradient(colors: [(brightTop ? Color.white : Color.black).opacity(0.4), .clear],
-                               startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [Color.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: 170)
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
         .ignoresSafeArea()
-        .animation(.easeInOut(duration: 0.45), value: url)
+        .animation(.easeInOut(duration: 1.2), value: url)
+        // a new game starts on its banner, then fades through its screenshots every few seconds
+        .task(id: slides) {
+            index = 0
+            guard slides.count > 1 else { return }
+            while !Task.isCancelled {
+                let next = slides[(index + 1) % slides.count]
+                if let u = URL(string: next) { _ = await ImageCache.load(u) }   // ready before it fades in
+                try? await Task.sleep(for: .seconds(7))
+                if Task.isCancelled { return }
+                index = (index + 1) % slides.count
+            }
+        }
     }
 }
 
@@ -358,6 +377,7 @@ struct ShelfTile: View {
     var game: Game
     var size: CGFloat
     var focused: Bool
+    var blocked: Bool = false
 
     var body: some View {
         GameArt(game: game)
@@ -369,8 +389,20 @@ struct ShelfTile: View {
             )
             .shadow(color: focused ? Theme.accent.opacity(0.45) : .black.opacity(0.25), radius: focused ? 22 : 8, y: focused ? 10 : 4)
             .scaleEffect(focused ? 1.1 : 0.94)
+            .saturation(blocked ? 0.25 : 1)
+            .overlay(alignment: .topTrailing) {
+                if blocked {
+                    Image(systemName: "externaldrive.badge.xmark")
+                        .font(.system(size: size * 0.11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(size * 0.05)
+                        .background(Color.black.opacity(0.6), in: Circle())
+                        .offset(x: size * 0.04, y: -size * 0.04)
+                }
+            }
             .opacity(focused ? 1 : 0.82)
             .animation(.spring(response: 0.3, dampingFraction: 0.75), value: focused)
+            .animation(.easeInOut(duration: 0.3), value: blocked)
             .accessibilityLabel(game.displayName)
     }
 }

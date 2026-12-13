@@ -28,6 +28,18 @@ struct Card<Content: View>: View {
     }
 }
 
+extension View {
+    /// Dark frosted capsule behind a group of header items.
+    func glassBar() -> some View {
+        self
+            .padding(.horizontal, 16).padding(.vertical, 9)
+            .background(Color.black.opacity(0.42), in: Capsule())
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+            .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+    }
+}
+
 struct Pill: View {
     var icon: String
     var text: String

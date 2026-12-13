@@ -37,8 +37,25 @@ struct Game: Codable, Identifiable, Hashable {
     var lcLastLaunched: Date?
     var meta: GameMeta?
     var customName: String?
+    var heroChoice: Int?   // unused since 0.1.7 (the home screen cycles through all the art); kept so saved shelves still load
+    /// Whether Play needs this game's file on the Game Drive. nil = yes for nxnative games (they have a title ID).
+    var needsDrive: Bool?
+    /// Added by itself from a romfs.id on the drive.
+    var fromDrive: Bool?
 
     var displayName: String { customName ?? meta?.name ?? name }
+
+    /// The main picture: the store banner, else the first screenshot.
+    var heroURL: String? { meta?.bannerURL ?? meta?.screenshots.first }
+
+    /// The home screen's slideshow: the banner first, then the screenshots.
+    var heroSlides: [String] {
+        guard let m = meta else { return [] }
+        var out: [String] = []
+        if let b = m.bannerURL { out.append(b) }
+        out += m.screenshots.filter { $0 != m.bannerURL }
+        return out
+    }
 }
 
 struct PlaySession: Codable, Identifiable, Hashable {
@@ -195,6 +212,18 @@ final class Library: ObservableObject {
         }
     }
 
+    /// Adds a tile for every game file on the drive that names its game (romfs.id) and isn't on the shelf yet.
+    /// nxnative names each game org.nxnative.<title ID> inside LiveContainer, which gives the launch link.
+    func importFromDrive(_ titles: [String]) {
+        let have = Set(games.compactMap { $0.titleID?.uppercased() })
+        for tid in titles where !have.contains(tid) {
+            let bid = "org.nxnative.\(tid.lowercased())"
+            let g = add(folder: bid + ".app", bundleID: bid, name: "New game", titleID: tid, shared: false)
+            update(g.id) { $0.fromDrive = true }
+            lastMessage = "Found a new game on your Game Drive and added it to the shelf."
+        }
+    }
+
     func fetchAllMissing() async {
         for g in games where g.meta == nil { await fetchInfo(for: g.id) }
     }
@@ -218,10 +247,17 @@ final class Library: ObservableObject {
 
     // MARK: launching and play tracking
 
-    func launch(_ game: Game) {
+    /// Starts the game in LiveContainer, unless its Game Drive file isn't ready. Returns whether it launched.
+    @discardableResult
+    func launch(_ game: Game) -> Bool {
         focusedID = game.id
+        if let reason = GameDrive.current?.blockReason(for: game) {
+            UISound.back.play()
+            lastMessage = reason
+            return false
+        }
         UISound.launch.play()
-        guard let url = LCBridge.launchURL(folder: game.id, scheme: lcScheme) else { return }
+        guard let url = LCBridge.launchURL(folder: game.id, scheme: lcScheme) else { return false }
         let pending = PendingLaunch(gameID: game.id, start: Date())
         if let d = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(d, forKey: pendingKey) }
         UIApplication.shared.open(url, options: [:]) { [weak self] ok in
@@ -231,6 +267,7 @@ final class Library: ObservableObject {
                 self?.lastMessage = "LiveContainer didn't open. Is it installed, and is the right LiveContainer picked in Settings?"
             }
         }
+        return true
     }
 
     /// Called when Den comes back to the front (or starts cold): the game session ends now.

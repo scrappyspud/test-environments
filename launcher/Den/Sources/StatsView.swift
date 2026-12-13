@@ -89,7 +89,7 @@ struct StatsView: View {
             .accessibilityLabel("Close")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { Backdrop(bannerURL: ranked.first?.game.meta?.bannerURL) }
+        .background { Backdrop(bannerURL: ranked.first?.game.heroURL) }
     }
 }
 
