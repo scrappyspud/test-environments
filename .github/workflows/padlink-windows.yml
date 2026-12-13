@@ -108,15 +108,16 @@ jobs:
           if [ $S -ne 0 ]; then echo '::error::engine compile failed'; grep -E ' error:|^FAILED' ninja.log | sort -u | head -60; grep -E 'undefined reference|cannot find -l|multiple definition' ninja.log | sed -E 's/.*(undefined reference|cannot find|multiple definition)/\1/' | sort | uniq -c | sort -rn | head -40; exit 1; fi
           cd build
           cpack -G NSIS
-          ls -la *.exe
+          ls -la cpack_artifacts/*.exe
 
       - name: Collect the installer
         shell: pwsh
         run: |
-          $exe = Get-ChildItem "$env:RUNNER_TEMP/apollo/build" -Filter "*.exe" | Where-Object { $_.Name -notlike "sunshine*" } | Select-Object -First 1
+          $exe = Get-ChildItem "$env:RUNNER_TEMP/apollo/build/cpack_artifacts" -Filter "Apollo*.exe" | Select-Object -First 1
           if (-not $exe) { Write-Error "No installer produced"; exit 1 }
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/engine" | Out-Null
           Copy-Item $exe.FullName "$env:RUNNER_TEMP/engine/ApolloSetup.exe"
+          if ($exe.Length -lt 20MB) { Write-Error "Engine installer looks too small ($($exe.Length) bytes)"; exit 1 }
           "engine installer: $($exe.Name)  sha256 $((Get-FileHash "$env:RUNNER_TEMP/engine/ApolloSetup.exe" -Algorithm SHA256).Hash)"
 
       - uses: actions/upload-artifact@v4
