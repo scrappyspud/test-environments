@@ -118,12 +118,22 @@ jobs:
           set -e
           grep -cE "^\[[0-9]+/[0-9]+\]" ninja.log || true
           if [ $S -ne 0 ]; then echo '::error::engine compile failed'; grep -E ' error:|^FAILED' ninja.log | sort -u | head -60; grep -E 'undefined reference|cannot find -l|multiple definition' ninja.log | sed -E 's/.*(undefined reference|cannot find|multiple definition)/\1/' | sort | uniq -c | sort -rn | head -40; exit 1; fi
-          # Find MSYS2 DLLs the programs need, copy them, and add them to the installer
+          # Find MSYS2 DLLs the programs need (read the import tables, recursively), copy them,
+          # and add them to the installer
           mkdir -p padlink-dlls
-          for b in build/sunshine.exe build/tools/*.exe; do echo "== $b"; ldd "$b" | grep -i "/ucrt64/" || true; done
-          for b in build/sunshine.exe build/tools/*.exe; do ldd "$b"; done \
-            | awk '$3 ~ /^\/ucrt64\/bin\// {print $3}' | sort -u | grep -vi "zlib1.dll" \
-            | while read -r d; do cp -v "$d" padlink-dlls/; done
+          collect() {
+            local dll f
+            for dll in $(objdump -p "$1" | awk '/DLL Name:/{print $3}'); do
+              f="$(find /ucrt64/bin -maxdepth 1 -iname "$dll" | head -1)"
+              [ -n "$f" ] || continue
+              case "${dll,,}" in zlib1.dll) continue ;; esac
+              if [ ! -f "padlink-dlls/$(basename "$f")" ]; then
+                cp "$f" padlink-dlls/
+                collect "$f"
+              fi
+            done
+          }
+          for b in build/sunshine.exe build/tools/*.exe; do collect "$b"; done
           echo "bundled DLLs: $(ls padlink-dlls | wc -l)"; ls padlink-dlls
           cmake -B build -DPADLINK_DLL_DIR="$(cygpath -m "$PWD/padlink-dlls")"
           cd build
