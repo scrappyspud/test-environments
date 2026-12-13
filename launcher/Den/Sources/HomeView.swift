@@ -32,7 +32,12 @@ struct HomeView: View {
             toastView
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { Backdrop(bannerURL: library.focused?.meta?.bannerURL) }
+        .background {
+            ZStack {
+                Backdrop(bannerURL: library.focused?.meta?.bannerURL)
+                if !library.games.isEmpty { HeroBanner(url: library.focused?.meta?.bannerURL) }
+            }
+        }
         // Details and stats cover the whole screen, console style; settings and adding stay as sheets.
         .fullScreenCover(item: coverBinding) { s in
             Group {
@@ -222,14 +227,6 @@ struct Hero: View {
     var body: some View {
         let total = library.totalTime(game.id)
         VStack(alignment: .leading, spacing: 10) {
-            Text(game.displayName)
-                .font(Theme.rounded(compact ? 30 : 46, .bold))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-                .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
-                .id(game.id)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
             HStack(spacing: 8) {
                 Pill(icon: "hourglass", text: total > 0 ? Stats.durationText(total) : "Fresh on the shelf")
                 Pill(icon: "clock.arrow.circlepath", text: Stats.relative(library.lastPlayed(game.id)))
@@ -291,6 +288,36 @@ struct Shelf: View {
     }
 }
 
+/// The selected game's banner, sharp across the top of the screen and fading into the backdrop.
+struct HeroBanner: View {
+    var url: String?
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                if let url {
+                    RemoteImage(url: url)
+                        .frame(width: geo.size.width, height: geo.size.height * 0.64)
+                        .mask(
+                            LinearGradient(stops: [
+                                .init(color: .black, location: 0),
+                                .init(color: .black, location: 0.5),
+                                .init(color: .clear, location: 1)
+                            ], startPoint: .top, endPoint: .bottom)
+                        )
+                        .id(url)
+                        .transition(.opacity)
+                }
+                // keeps the top bar readable over bright art
+                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 170)
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.45), value: url)
+    }
+}
+
 struct ShelfTile: View {
     var game: Game
     var size: CGFloat
@@ -299,6 +326,23 @@ struct ShelfTile: View {
     var body: some View {
         GameArt(game: game)
             .frame(width: size, height: size)
+            .overlay(alignment: .bottom) {
+                if focused {
+                    Text(game.displayName)
+                        .font(Theme.rounded(max(12, size * 0.075), .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, size * 0.08)
+                        .padding(.top, size * 0.16)
+                        .padding(.bottom, size * 0.07)
+                        .background(
+                            LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                        )
+                        .transition(.opacity)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
