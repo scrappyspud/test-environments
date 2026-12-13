@@ -314,7 +314,7 @@ struct DetailView: View {
             }
         }
         if GameConfig.isReachable(g) { items += ["skipScreen", "gameSettings"] }
-        items += ["refresh", "remove"]
+        items += ["refresh", "pin", "remove"]
         return items
     }
 
@@ -346,6 +346,7 @@ struct DetailView: View {
                 configError = GameConfig.write(config, for: g)
             case "gameSettings": showGameSettings = true
             case "remove": removeTapped(g)
+            case "pin": library.togglePin(g.id)
             case let p where p.hasPrefix("pick-"):
                 let imgs = drive.unlinkedImages(excluding: g)
                 if let i = Int(p.dropFirst(5)), imgs.indices.contains(i) { pick(imgs[i], g) }
@@ -383,6 +384,10 @@ struct DetailView: View {
                         showEdit = true
                     } label: { Label("Edit name or title ID", systemImage: "pencil") }
                     Spacer()
+                    Button { library.togglePin(g.id) } label: {
+                        Label(g.pinned == true ? "Unpin" : "Pin to the front", systemImage: g.pinned == true ? "pin.slash" : "pin")
+                    }
+                    .padRing(ring("pin"), cornerRadius: 10).id("pin")
                     Button(role: .destructive) {
                         removeTapped(g)
                     } label: { Label(removeArmed ? "Press again to remove" : "Remove", systemImage: "minus.circle") }

@@ -24,6 +24,17 @@
 	<string>public.app-category.games</string>
 	<key>LSSupportsGameMode</key>
 	<false/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.paji.den</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>den</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>livecontainer</string>

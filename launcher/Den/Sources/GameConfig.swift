@@ -71,6 +71,16 @@ enum GameConfig {
 
     static let notInstalledText = "Not installed in LiveContainer"
 
+    /// The last failed save of a game's settings, for the attention list.
+    static var lastErrors: [String: String] = [:]
+
+    /// Whether the game's env.txt already turns on the session log Den reads.
+    static func hasEvents(_ game: Game) -> Bool {
+        guard let u = dataFolder(game)?.appendingPathComponent("Documents/env.txt"),
+              let t = try? String(contentsOf: u, encoding: .utf8) else { return false }
+        return t.contains("DM_EVENTS=\(SessionEvents.fileName)")
+    }
+
     /// A game Den has seen as a shared app whose bundle is gone now (deleted from LiveContainer).
     /// Games that were never shared can't be checked, so they never count as missing.
     static func notInstalled(_ game: Game) -> Bool {
@@ -113,7 +123,9 @@ enum GameConfig {
             if ln == end { inside = false; continue }
             guard inside, !ln.hasPrefix("#"), let eq = ln.firstIndex(of: "="), eq != ln.startIndex else { continue }
             let k = String(ln[..<eq]), v = String(ln[ln.index(after: eq)...])
-            if k == "DM_LAUNCHER" { c.skipScreen = v == "0" } else { c.values[k] = v }
+            if k == "DM_LAUNCHER" { c.skipScreen = v == "0" }
+            else if k == "DM_EVENTS" { continue }
+            else { c.values[k] = v }
         }
         return c
     }
@@ -131,13 +143,12 @@ enum GameConfig {
             if !inside { others.append(raw) }
         }
         while others.last?.isEmpty == true { others.removeLast() }
-        var lines: [String] = []
-        if !c.isEmpty {
-            lines.append(begin)
-            if c.skipScreen { lines.append("DM_LAUNCHER=0") }
-            for k in c.values.keys.sorted() { lines.append("\(k)=\(c.values[k]!)") }
-            lines.append(end)
-        }
+        var lines: [String] = [begin]
+        if c.skipScreen { lines.append("DM_LAUNCHER=0") }
+        for k in c.values.keys.sorted() { lines.append("\(k)=\(c.values[k]!)") }
+        // nxnative's session log: two short lines per session (start and end), so Den can tell you when a game crashed.
+        lines.append("DM_EVENTS=\(SessionEvents.fileName)")
+        lines.append(end)
         lines += others
         SettingsVault.record(game, config: c)
         do {
@@ -147,9 +158,12 @@ enum GameConfig {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
             }
+            lastErrors[game.id] = nil
             return nil
         } catch {
-            return "Couldn't save the game's settings: \(error.localizedDescription)"
+            let msg = "Couldn't save the game's settings: \(error.localizedDescription)"
+            lastErrors[game.id] = msg
+            return msg
         }
     }
 }
@@ -174,6 +188,9 @@ struct StoredGameSettings: Codable, Equatable {
 
 @MainActor
 enum SettingsVault {
+    /// Games whose settings couldn't be put back on the last try (for the attention list).
+    static var failedRestores: Set<String> = []
+
     static let fileName = "Den game settings.json"
     private static var url: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("den-game-settings.json")
@@ -224,14 +241,17 @@ enum SettingsVault {
             for (k, r) in remote where (all[k]?.updated ?? .distantPast) < r.updated { all[k] = r; changed = true }
         }
         var restored: [String] = []
+        failedRestores = []
         for g in games where GameConfig.isReachable(g) {
             var s = all[g.id] ?? StoredGameSettings()
             // Den's own settings: written back when the game's env.txt no longer has them.
             let onDisk = GameConfig.read(g)
             var putBack = false
             if onDisk.isEmpty && !s.den.isEmpty {
-                _ = GameConfig.write(s.den, for: g)
-                putBack = true
+                if GameConfig.write(s.den, for: g) == nil { putBack = true }
+                else { failedRestores.insert(g.id) }
+            } else if !GameConfig.hasEvents(g) {
+                _ = GameConfig.write(onDisk, for: g)   // turns on the session log, keeps everything else
             }
             // nxnative's choices: copied while the game has them; put back only into a game with no saved preferences at all.
             if let now = nxChoices(g) {

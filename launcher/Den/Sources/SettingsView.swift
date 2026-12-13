@@ -28,6 +28,10 @@ struct SettingsView: View {
                     TextField("Your name (optional)", text: $playerName)
                         .textInputAutocapitalization(.words)
                     Toggle("UI sounds", isOn: $sounds).padRow("sounds", pad, controller)
+                    Picker("Shelf order", selection: $library.sortMode) {
+                        ForEach(Library.sortModes, id: \.id) { m in Text(m.label).tag(m.id) }
+                    }
+                    .padRow("sort", pad, controller)
                 } header: { Text("You") } footer: {
                     Text("Your name is used in the greeting and on your stats. Leave it empty for a plain greeting. Sounds follow the silent switch.")
                 }
@@ -166,7 +170,7 @@ struct SettingsView: View {
     }
 
     private var padItems: [String] {
-        var items = ["sounds", "pickDrive"]
+        var items = ["sounds", "sort", "pickDrive"]
         if drive.isSetUp { items.append("forgetDrive") }
         items.append("pickCloud")
         if cloud.isSetUp { items.append("forgetCloud") }
@@ -190,12 +194,16 @@ struct SettingsView: View {
         case .down: pad = PadNav.step(padItems, from: pad, by: 1)
         case .left, .right:
             let d = e == .left ? -1 : 1
-            if pad == "lc" { lcScheme = cycle(lcScheme, in: ["livecontainer", "livecontainer2", "livecontainer3"], by: d); UISound.move.play() }
+            if pad == "sort" {
+                let ids = Library.sortModes.map(\.id)
+                library.sortMode = cycle(library.sortMode, in: ids, by: d); UISound.move.play()
+            } else if pad == "lc" { lcScheme = cycle(lcScheme, in: ["livecontainer", "livecontainer2", "livecontainer3"], by: d); UISound.move.play() }
             else if pad == "region" { region = cycle(region, in: ["GB", "US"], by: d); UISound.move.play() }
         case .a:
             UISound.select.play()
             switch pad ?? "" {
             case "sounds": sounds.toggle()
+            case "sort": library.cycleSort()
             case "pickDrive": picking = true
             case "forgetDrive": forgetTapped()
             case "pickCloud": pickingCloud = true

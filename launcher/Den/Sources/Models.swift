@@ -42,6 +42,8 @@ struct Game: Codable, Identifiable, Hashable {
     var needsDrive: Bool?
     /// Added by itself from a romfs.id on the drive.
     var fromDrive: Bool?
+    /// Pinned games always sit first on the shelf.
+    var pinned: Bool?
 
     var displayName: String { customName ?? meta?.name ?? name }
 
@@ -91,6 +93,43 @@ final class Library: ObservableObject {
     @Published var fetchingIDs: Set<String> = []
 
     var lcScheme: String { UserDefaults.standard.string(forKey: "den.lcScheme") ?? "livecontainer" }
+
+    /// How the shelf is ordered: recent, played, az or custom (the order you moved them into).
+    @Published var sortMode: String = UserDefaults.standard.string(forKey: "den.sort") ?? "recent" {
+        didSet { UserDefaults.standard.set(sortMode, forKey: "den.sort") }
+    }
+    struct SortMode: Hashable { let id: String; let label: String }
+    static let sortModes: [SortMode] = [SortMode(id: "recent", label: "Recent"), SortMode(id: "played", label: "Most played"),
+                                        SortMode(id: "az", label: "A to Z"), SortMode(id: "custom", label: "Your order")]
+    var sortLabel: String { Library.sortModes.first { $0.id == sortMode }?.label ?? "Recent" }
+
+    /// The shelf as shown: pinned games first, then the chosen order.
+    var shelf: [Game] {
+        let ordered: [Game]
+        switch sortMode {
+        case "played": ordered = games.sorted { totalTime($0.id) > totalTime($1.id) }
+        case "az": ordered = games.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+        case "custom": ordered = games
+        default: ordered = games.sorted { (lastPlayed($0.id) ?? $0.addedAt) > (lastPlayed($1.id) ?? $1.addedAt) }
+        }
+        return ordered.filter { $0.pinned == true } + ordered.filter { $0.pinned != true }
+    }
+
+    func cycleSort() {
+        let ids = Library.sortModes.map(\.id)
+        sortMode = ids[((ids.firstIndex(of: sortMode) ?? 0) + 1) % ids.count]
+        lastMessage = "Shelf sorted by \(sortLabel)"
+    }
+
+    func togglePin(_ id: String) {
+        guard let i = games.firstIndex(where: { $0.id == id }) else { return }
+        games[i].pinned = games[i].pinned == true ? nil : true
+        save()
+        lastMessage = games[i].pinned == true ? "Pinned \(games[i].displayName)" : "Unpinned \(games[i].displayName)"
+    }
+
+    /// The last session's end, per game, when it wasn't a normal quit (nxnative's session log).
+    @Published var crashNotes: [String: SessionEvents.Ending] = [:]
     var region: String { UserDefaults.standard.string(forKey: "den.region") ?? "GB" }
 
     private let pendingKey = "den.pending"
@@ -107,7 +146,7 @@ final class Library: ObservableObject {
 
     var focused: Game? {
         if let id = focusedID, let g = games.first(where: { $0.id == id }) { return g }
-        return games.first
+        return shelf.first
     }
 
     // MARK: storage
@@ -187,12 +226,13 @@ final class Library: ObservableObject {
     }
 
     func focus(offset: Int) {
-        guard !games.isEmpty else { return }
-        let i = games.firstIndex(where: { $0.id == focused?.id }) ?? 0
-        let j = min(max(i + offset, 0), games.count - 1)
-        guard games[j].id != focused?.id else { return }
+        let list = shelf
+        guard !list.isEmpty else { return }
+        let i = list.firstIndex(where: { $0.id == focused?.id }) ?? 0
+        let j = min(max(i + offset, 0), list.count - 1)
+        guard list[j].id != focused?.id else { return }
         UISound.move.play()
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { focusedID = games[j].id }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { focusedID = list[j].id }
     }
 
     // MARK: info
@@ -249,6 +289,7 @@ final class Library: ObservableObject {
 
     /// Backs up each game's settings and puts them back into a freshly installed game.
     func restoreSettings() {
+        crashNotes = SessionEvents.lastEndings(games)
         let names = SettingsVault.sync(games)
         if !names.isEmpty {
             lastMessage = "Settings put back for \(names.joined(separator: ", "))."
@@ -289,7 +330,10 @@ final class Library: ObservableObject {
     func closePendingSession(now: Date = Date()) {
         guard let d = UserDefaults.standard.data(forKey: pendingKey),
               let p = try? JSONDecoder().decode(PendingLaunch.self, from: d) else { return }
+        // a game started a moment ago (Den is still handing over to LiveContainer): not over yet
+        if p.end == nil && now.timeIntervalSince(p.start) < 8 { return }
         UserDefaults.standard.removeObject(forKey: pendingKey)
+        focusedID = p.gameID   // back on the game you just played
         let stop = min(p.end ?? now, now)
         let length = stop.timeIntervalSince(p.start)
         guard length >= minSession else { return }

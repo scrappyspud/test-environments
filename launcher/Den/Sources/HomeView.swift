@@ -2,7 +2,7 @@ import SwiftUI
 import Charts
 
 enum DenSheet: Identifiable, Equatable {
-    case details(String), stats, settings, add
+    case details(String), stats, settings, add, attention
     var isCover: Bool {
         switch self { case .details, .stats: return true; default: return false }
     }
@@ -12,6 +12,7 @@ enum DenSheet: Identifiable, Equatable {
         case .stats: return "stats"
         case .settings: return "settings"
         case .add: return "add"
+        case .attention: return "attention"
         }
     }
 }
@@ -23,7 +24,7 @@ struct HomeView: View {
     @State private var sheet: DenSheet?
     @State private var toast: String?
     @State private var padRow = 0        // 0 = shelf, 1 = buttons under it
-    @State private var padAction = 0     // Play, Details, Stats, Settings
+    @State private var padAction = 0     // Play, Details, Sort, Needs you, Stats, Settings
 
     var body: some View {
         ZStack {
@@ -60,6 +61,11 @@ struct HomeView: View {
             Group {
                 switch s {
                 case .add: AddGameView()
+                case .attention:
+                    AttentionView { item in
+                        if item.opensSettings { sheet = .settings }
+                        else if let id = item.gameID { library.focusedID = id; sheet = .details(id) }
+                    }
                 default: SettingsView()
                 }
             }
@@ -97,7 +103,7 @@ struct HomeView: View {
 
     private var sheetBinding: Binding<DenSheet?> {
         Binding(get: {
-            switch sheet { case .settings, .add: return sheet; default: return nil }
+            switch sheet { case .settings, .add, .attention: return sheet; default: return nil }
         }, set: { new in
             if new == nil, sheet?.isCover == false { sheet = nil } else if let new { sheet = new }
         })
@@ -163,14 +169,17 @@ struct HomeView: View {
         case (.left, _):
             if padAction > 0 { padAction -= 1; UISound.move.play() }
         case (.right, _):
-            if padAction < 3 { padAction += 1; UISound.move.play() }
+            if padAction < 5 { padAction += 1; UISound.move.play() }
         case (.a, 1):
             switch padAction {
             case 0: if let g = library.focused { library.launch(g) }
             case 1: if let g = library.focused { sheet = .details(g.id) }
-            case 2: sheet = .stats
+            case 2: library.cycleSort()
+            case 3: sheet = .attention
+            case 4: sheet = .stats
             default: sheet = .settings
             }
+        case (.y, 0): if let g = library.focused { library.togglePin(g.id) }
         case (.a, _), (.x, _), (.y, _): if let g = library.focused { sheet = .details(g.id) }
         case (.menu, _): sheet = .stats
         default: break
@@ -311,7 +320,7 @@ struct Shelf: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: tile * 0.14) {
-                    ForEach(library.games) { g in
+                    ForEach(library.shelf) { g in
                         ShelfTile(game: g, size: tile, focused: g.id == library.focused?.id,
                                   blocked: playLock(g, drive) != nil)
                             .id(g.id)
@@ -326,8 +335,13 @@ struct Shelf: View {
                             .contextMenu {
                                 Button { library.launch(g) } label: { Label("Play", systemImage: "play.fill") }
                                 Button { sheet = .details(g.id) } label: { Label("Details", systemImage: "info.circle") }
-                                Button { library.move(g.id, by: -1) } label: { Label("Move left", systemImage: "arrow.left") }
-                                Button { library.move(g.id, by: 1) } label: { Label("Move right", systemImage: "arrow.right") }
+                                Button { library.togglePin(g.id) } label: {
+                                    Label(g.pinned == true ? "Unpin" : "Pin to the front", systemImage: g.pinned == true ? "pin.slash" : "pin")
+                                }
+                                if library.sortMode == "custom" {
+                                    Button { library.move(g.id, by: -1) } label: { Label("Move left", systemImage: "arrow.left") }
+                                    Button { library.move(g.id, by: 1) } label: { Label("Move right", systemImage: "arrow.right") }
+                                }
                                 Button(role: .destructive) { library.remove(g.id) } label: { Label("Remove from Den", systemImage: "minus.circle") }
                             }
                     }
@@ -386,6 +400,7 @@ struct HeroBanner: View {
                 if let u = URL(string: next) { _ = await ImageCache.load(u) }   // ready before it fades in
                 try? await Task.sleep(for: .seconds(7))
                 if Task.isCancelled { return }
+                if ProcessInfo.processInfo.isLowPowerModeEnabled { continue }   // hold still to save power
                 index = (index + 1) % slides.count
             }
         }
@@ -417,6 +432,16 @@ struct ShelfTile: View {
                         .padding(size * 0.05)
                         .background(Color.black.opacity(0.6), in: Circle())
                         .offset(x: size * 0.04, y: -size * 0.04)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if game.pinned == true {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: size * 0.1, weight: .bold))
+                        .foregroundStyle(Theme.accentInk)
+                        .padding(size * 0.05)
+                        .background(Theme.accent, in: Circle())
+                        .offset(x: -size * 0.04, y: -size * 0.04)
                 }
             }
             .opacity(focused ? 1 : 0.82)
@@ -492,10 +517,37 @@ struct ActionRow: View {
             .padRing(pad == 1)
 
             Spacer()
-            RoundIcon(icon: "chart.bar.fill", label: "Stats") { sheet = .stats }
-                .padRing(pad == 2)
-            RoundIcon(icon: "gearshape.fill", label: "Settings") { sheet = .settings }
+            Menu {
+                Picker("Sort the shelf", selection: $library.sortMode) {
+                    ForEach(Library.sortModes, id: \.id) { m in Text(m.label).tag(m.id) }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up.arrow.down")
+                    Text(library.sortLabel)
+                }
+                .font(Theme.rounded(15, .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 14).frame(height: 48)
+                .background(Color.white.opacity(0.14), in: Capsule())
+            }
+            .padRing(pad == 2)
+            let needs = Attention.items(library, drive).count
+            RoundIcon(icon: needs > 0 ? "bell.badge.fill" : "bell", label: "Needs you") { sheet = .attention }
+                .overlay(alignment: .topTrailing) {
+                    if needs > 0 {
+                        Text("\(needs)")
+                            .font(Theme.rounded(12, .heavy)).foregroundStyle(Theme.accentInk)
+                            .frame(minWidth: 20, minHeight: 20)
+                            .background(Theme.accent, in: Circle())
+                            .offset(x: 4, y: -4)
+                    }
+                }
                 .padRing(pad == 3)
+            RoundIcon(icon: "chart.bar.fill", label: "Stats") { sheet = .stats }
+                .padRing(pad == 4)
+            RoundIcon(icon: "gearshape.fill", label: "Settings") { sheet = .settings }
+                .padRing(pad == 5)
         }
     }
 }

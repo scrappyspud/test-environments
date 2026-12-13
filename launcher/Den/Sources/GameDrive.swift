@@ -155,7 +155,15 @@ final class GameDrive: ObservableObject {
            let l = try? JSONDecoder().decode([String: DriveLink].self, from: d) { links = l }
         GameDrive.current = self
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+        setActive(true)
+    }
+
+    /// Checks the drive only while Den is on screen: every 4 s, or every 12 s in Low Power Mode.
+    func setActive(_ on: Bool) {
+        timer?.invalidate(); timer = nil
+        guard on else { return }
+        let every: TimeInterval = ProcessInfo.processInfo.isLowPowerModeEnabled ? 12 : 4
+        timer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
     }
