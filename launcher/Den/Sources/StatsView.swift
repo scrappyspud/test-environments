@@ -3,7 +3,9 @@ import Charts
 
 struct StatsView: View {
     @EnvironmentObject var library: Library
+    @EnvironmentObject var controller: ControllerInput
     @Environment(\.dismiss) private var dismiss
+    @State private var section = 0     // controller up/down scrolls section by section
 
     var body: some View {
         let all = library.sessions
@@ -16,11 +18,13 @@ struct StatsView: View {
         let top = ranked.first?.time ?? 1
 
         ZStack(alignment: .topTrailing) {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Text(playerTitle)
                         .font(Theme.rounded(34, .bold)).foregroundStyle(Theme.ink)
                         .padding(.top, 30)
+                        .id(0)
 
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
                         StatBox(title: "All-time", value: total > 0 ? Stats.durationText(total) : "None yet")
@@ -59,6 +63,7 @@ struct StatsView: View {
                             .frame(height: 200)
                         }
                     }
+                    .id(1)
 
                     Card {
                         VStack(alignment: .leading, spacing: 14) {
@@ -72,12 +77,17 @@ struct StatsView: View {
                             }
                         }
                     }
+                    .id(2)
 
-                    Text("Playtime is counted from when you press Play in Den until you come back to Den.")
+                    Text("Playtime is counted from when you press Play in Den until you come back to Den, or until LiveContainer closes if auto-stop is set up in Settings.")
                         .font(.footnote).foregroundStyle(Theme.inkSoft)
                 }
                 .padding(.horizontal, 28)
                 .padding(.bottom, 40)
+            }
+            .onChange(of: section) { _, i in
+                withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(i, anchor: .top) }
+            }
             }
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
@@ -90,6 +100,17 @@ struct StatsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { Backdrop(bannerURL: ranked.first?.game.heroURL) }
+        .onAppear {
+            controller.push("stats") { e in
+                switch e {
+                case .b, .menu: dismiss()
+                case .up, .left: if section > 0 { section -= 1; UISound.move.play() }
+                case .down, .right: if section < 2 { section += 1; UISound.move.play() }
+                default: break
+                }
+            }
+        }
+        .onDisappear { controller.pop("stats") }
     }
 }
 

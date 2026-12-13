@@ -191,3 +191,36 @@ extension ImageCache {
         return sum / Double(w * h) / 255
     }
 }
+
+
+// MARK: - Controller focus
+
+/// A console-style ring around whatever the controller has selected.
+struct PadRing: ViewModifier {
+    var on: Bool
+    var shape: AnyShape
+    func body(content: Content) -> some View {
+        content
+            .overlay(shape.stroke(Color.white, lineWidth: on ? 3 : 0).padding(-4))
+            .scaleEffect(on ? 1.06 : 1)
+            .shadow(color: on ? Color.white.opacity(0.35) : .clear, radius: 10)
+            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: on)
+    }
+}
+
+extension View {
+    func padRing(_ on: Bool, cornerRadius: CGFloat? = nil) -> some View {
+        modifier(PadRing(on: on, shape: cornerRadius.map { AnyShape(RoundedRectangle(cornerRadius: $0, style: .continuous)) } ?? AnyShape(Capsule())))
+    }
+}
+
+/// Moves a controller selection through a list of item ids.
+enum PadNav {
+    static func step(_ items: [String], from current: String?, by d: Int) -> String? {
+        guard !items.isEmpty else { return nil }
+        guard let c = current, let i = items.firstIndex(of: c) else { return items.first }
+        let n = min(max(i + d, 0), items.count - 1)
+        if n != i { UISound.move.play() }
+        return items[n]
+    }
+}

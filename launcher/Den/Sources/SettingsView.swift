@@ -14,14 +14,18 @@ struct SettingsView: View {
     @State private var listStatus = ""
     @State private var busy = false
     @State private var groupStatus = LCBridge.statusText
+    @EnvironmentObject var controller: ControllerInput
+    @State private var pad: String? = "sounds"
+    @State private var forgetArmed = false
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 Section {
                     TextField("Your name (optional)", text: $playerName)
                         .textInputAutocapitalization(.words)
-                    Toggle("UI sounds", isOn: $sounds)
+                    Toggle("UI sounds", isOn: $sounds).padRow("sounds", pad, controller)
                 } header: { Text("You") } footer: {
                     Text("Your name is used in the greeting and on your stats. Leave it empty for a plain greeting. Sounds follow the silent switch.")
                 }
@@ -29,8 +33,10 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Status", value: drive.detailText)
                     Button(drive.isSetUp ? "Pick the drive folder again" : "Pick your Game Drive folder") { picking = true }
+                        .padRow("pickDrive", pad, controller)
                     if drive.isSetUp {
-                        Button("Forget this drive", role: .destructive) { drive.forget() }
+                        Button(forgetArmed ? "Press again to forget this drive" : "Forget this drive", role: .destructive) { forgetTapped() }
+                            .padRow("forgetDrive", pad, controller)
                     }
                     if let driveError { Text(driveError).foregroundStyle(.red) }
                 } header: { Text("Game Drive") } footer: {
@@ -52,11 +58,13 @@ struct SettingsView: View {
                         Text("LiveContainer2").tag("livecontainer2")
                         Text("LiveContainer3").tag("livecontainer3")
                     }
+                    .padRow("lc", pad, controller)
                     Button("Check again") {
                         LCBridge.refreshGroup()
                         _ = library.syncShared(autoAddGames: true)
                         groupStatus = LCBridge.statusText
                     }
+                    .padRow("checkLC", pad, controller)
                 } header: { Text("LiveContainer") } footer: {
                     Text("Den asks LiveContainer to open each game, so LiveContainer's own settings for the game (Fix File Picker and the rest) still apply. Games you convert to shared apps in LiveContainer appear here by themselves.")
                 }
@@ -66,19 +74,10 @@ struct SettingsView: View {
                         Text("UK and Europe").tag("GB")
                         Text("United States").tag("US")
                     }
+                    .padRow("region", pad, controller)
                     LabeledContent("Game list", value: listStatus)
                     Button {
-                        busy = true
-                        Task {
-                            do {
-                                _ = try await GameInfoService.shared.ensureList(region: region, force: true)
-                                for g in library.games { await library.fetchInfo(for: g.id, force: true) }
-                            } catch {
-                                library.lastMessage = error.localizedDescription
-                            }
-                            busy = false
-                            refreshListStatus()
-                        }
+                        downloadAll()
                     } label: {
                         HStack {
                             Text("Download list and refresh all details")
@@ -86,7 +85,9 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(busy)
+                    .padRow("download", pad, controller)
                     Button("Clear cached art") { ImageCache.clear() }
+                        .padRow("clearArt", pad, controller)
                 } header: { Text("Game details and art") } footer: {
                     Text("Details come from the public titledb list (about 90 MB, downloaded once over Wi-Fi and refreshed every 30 days). Lookups happen only on this iPad.")
                 }
@@ -104,8 +105,15 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .onChange(of: pad) { _, id in
+                guard let id else { return }
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            }
+            }
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .onAppear { controller.push("settings") { handlePad($0) } }
+            .onDisappear { controller.pop("settings") }
             .onAppear(perform: refreshListStatus)
             .sheet(isPresented: $picking) {
                 DriveFolderPicker { url in
@@ -114,6 +122,71 @@ struct SettingsView: View {
                 }
             }
             .onChange(of: region) { _, _ in refreshListStatus() }
+        }
+    }
+
+    private func downloadAll() {
+        busy = true
+        Task {
+            do {
+                _ = try await GameInfoService.shared.ensureList(region: region, force: true)
+                for g in library.games { await library.fetchInfo(for: g.id, force: true) }
+            } catch {
+                library.lastMessage = error.localizedDescription
+            }
+            busy = false
+            refreshListStatus()
+        }
+    }
+
+    private func forgetTapped() {
+        if forgetArmed { drive.forget(); forgetArmed = false; pad = "pickDrive"; return }
+        forgetArmed = true
+        Task { try? await Task.sleep(for: .seconds(3)); forgetArmed = false }
+    }
+
+    private var padItems: [String] {
+        var items = ["sounds", "pickDrive"]
+        if drive.isSetUp { items.append("forgetDrive") }
+        items += ["lc", "checkLC", "region", "download", "clearArt"]
+        return items
+    }
+
+    private func cycle<T: Equatable>(_ value: T, in all: [T], by d: Int) -> T {
+        guard let i = all.firstIndex(of: value) else { return all[0] }
+        return all[(i + d + all.count) % all.count]
+    }
+
+    private func handlePad(_ e: ControllerInput.Event) {
+        if picking {
+            if e == .b { picking = false }   // the system folder picker needs touch
+            return
+        }
+        switch e {
+        case .b: dismiss()
+        case .up: pad = PadNav.step(padItems, from: pad, by: -1)
+        case .down: pad = PadNav.step(padItems, from: pad, by: 1)
+        case .left, .right:
+            let d = e == .left ? -1 : 1
+            if pad == "lc" { lcScheme = cycle(lcScheme, in: ["livecontainer", "livecontainer2", "livecontainer3"], by: d); UISound.move.play() }
+            else if pad == "region" { region = cycle(region, in: ["GB", "US"], by: d); UISound.move.play() }
+        case .a:
+            UISound.select.play()
+            switch pad ?? "" {
+            case "sounds": sounds.toggle()
+            case "pickDrive": picking = true
+            case "forgetDrive": forgetTapped()
+            case "lc": lcScheme = cycle(lcScheme, in: ["livecontainer", "livecontainer2", "livecontainer3"], by: 1)
+            case "checkLC":
+                LCBridge.refreshGroup()
+                _ = library.syncShared(autoAddGames: true)
+                groupStatus = LCBridge.statusText
+            case "region": region = cycle(region, in: ["GB", "US"], by: 1)
+            case "download": if !busy { downloadAll() }
+            case "clearArt": ImageCache.clear(); library.lastMessage = "Cached art cleared."
+            default: break
+            }
+        default: break
         }
     }
 
@@ -196,5 +269,15 @@ struct AddGameView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear { shared = library.syncShared(autoAddGames: false) }
         }
+    }
+}
+
+
+private extension View {
+    /// Highlights a Settings row when the controller has it selected.
+    func padRow(_ id: String, _ pad: String?, _ controller: ControllerInput) -> some View {
+        self
+            .listRowBackground((controller.connected && pad == id) ? Theme.accent.opacity(0.28) : nil)
+            .id(id)
     }
 }

@@ -22,6 +22,8 @@ struct HomeView: View {
     @EnvironmentObject var drive: GameDrive
     @State private var sheet: DenSheet?
     @State private var toast: String?
+    @State private var padRow = 0        // 0 = shelf, 1 = buttons under it
+    @State private var padAction = 0     // Play, Details, Stats, Settings
 
     var body: some View {
         ZStack {
@@ -111,7 +113,7 @@ struct HomeView: View {
                     Hero(game: g, compact: compact)
                 }
                 Shelf(tile: compact ? 130 : 176, sheet: $sheet)
-                ActionRow(sheet: $sheet)
+                ActionRow(sheet: $sheet, pad: controller.connected && padRow == 1 ? padAction : nil)
                 WeekStrip(compact: compact)
             }
             .padding(.horizontal, compact ? 18 : 40)
@@ -151,11 +153,26 @@ struct HomeView: View {
             }
             return
         }
-        switch e {
-        case .left: library.focus(offset: -1)
-        case .right: library.focus(offset: 1)
-        case .a, .x, .y: if let g = library.focused { sheet = .details(g.id) }
-        case .menu: sheet = .stats
+        switch (e, padRow) {
+        case (.up, _):
+            if padRow != 0 { padRow = 0; UISound.move.play() }
+        case (.down, _):
+            if padRow != 1, !library.games.isEmpty { padRow = 1; UISound.move.play() }
+        case (.left, 0): library.focus(offset: -1)
+        case (.right, 0): library.focus(offset: 1)
+        case (.left, _):
+            if padAction > 0 { padAction -= 1; UISound.move.play() }
+        case (.right, _):
+            if padAction < 3 { padAction += 1; UISound.move.play() }
+        case (.a, 1):
+            switch padAction {
+            case 0: if let g = library.focused { library.launch(g) }
+            case 1: if let g = library.focused { sheet = .details(g.id) }
+            case 2: sheet = .stats
+            default: sheet = .settings
+            }
+        case (.a, _), (.x, _), (.y, _): if let g = library.focused { sheet = .details(g.id) }
+        case (.menu, _): sheet = .stats
         default: break
         }
     }
@@ -434,6 +451,7 @@ struct ActionRow: View {
     @EnvironmentObject var controller: ControllerInput
     @EnvironmentObject var drive: GameDrive
     @Binding var sheet: DenSheet?
+    var pad: Int? = nil
 
     var body: some View {
         let ready = library.focused.map { drive.readiness(for: $0) }
@@ -454,12 +472,13 @@ struct ActionRow: View {
             }
             .buttonStyle(.plain)
             .disabled(locked)
+            .padRing(pad == 0)
 
             Button {
                 if let g = library.focused { sheet = .details(g.id) }
             } label: {
                 HStack(spacing: 8) {
-                    if controller.connected { ButtonGlyph(letter: "A", dark: false) } else { Image(systemName: "info.circle") }
+                    if controller.connected && pad == nil { ButtonGlyph(letter: "A", dark: false) } else { Image(systemName: "info.circle") }
                     Text("Details")
                 }
                 .font(Theme.rounded(18, .semibold))
@@ -468,10 +487,13 @@ struct ActionRow: View {
                 .background(Color.white.opacity(0.14), in: Capsule())
             }
             .buttonStyle(.plain)
+            .padRing(pad == 1)
 
             Spacer()
             RoundIcon(icon: "chart.bar.fill", label: "Stats") { sheet = .stats }
+                .padRing(pad == 2)
             RoundIcon(icon: "gearshape.fill", label: "Settings") { sheet = .settings }
+                .padRing(pad == 3)
         }
     }
 }

@@ -9,7 +9,16 @@ final class ControllerInput: ObservableObject {
 
     @Published private(set) var connected = false
     @Published private(set) var controllerName: String?
+    /// The home screen's handler. Screens shown on top push their own handler while they're up.
     var onEvent: ((Event) -> Void)?
+    private var stack: [(key: String, fn: (Event) -> Void)] = []
+
+    func push(_ key: String, _ fn: @escaping (Event) -> Void) {
+        stack.removeAll { $0.key == key }
+        stack.append((key, fn))
+    }
+
+    func pop(_ key: String) { stack.removeAll { $0.key == key } }
 
     private var observers: [NSObjectProtocol] = []
     private var lastStickEvent = Date.distantPast
@@ -34,7 +43,7 @@ final class ControllerInput: ObservableObject {
     }
 
     private func send(_ e: Event) {
-        Task { @MainActor in self.onEvent?(e) }
+        Task { @MainActor in (self.stack.last?.fn ?? self.onEvent)?(e) }
     }
 
     private func attach(_ c: GCController) {

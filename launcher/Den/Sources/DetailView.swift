@@ -12,21 +12,31 @@ struct DetailView: View {
     @State private var editingID = ""
     @State private var editingName = ""
     @State private var showEdit = false
+    @State private var pad: String? = "play"     // what the controller has selected
+    @State private var removeArmed = false
 
     var body: some View {
         if let game = library.games.first(where: { $0.id == gameID }) {
             ZStack(alignment: .topTrailing) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        banner(game)
-                        header(game)
-                        driveCard(game)
-                        yourTime(game)
-                        about(game)
-                        screenshots(game)
-                        manage(game)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 22) {
+                            banner(game).id("top")
+                            header(game)
+                            driveCard(game)
+                            yourTime(game)
+                            about(game)
+                            screenshots(game)
+                            manage(game)
+                        }
+                        .padding(.bottom, 40)
                     }
-                    .padding(.bottom, 40)
+                    .onChange(of: pad) { _, id in
+                        guard let id else { return }
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(id == "play" ? "top" : id, anchor: id == "play" ? .top : .center)
+                        }
+                    }
                 }
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
@@ -41,6 +51,8 @@ struct DetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { Backdrop(bannerURL: game.heroURL) }
             .sheet(isPresented: $showEdit) { editSheet(game) }
+            .onAppear { controller.push("details") { handlePad($0) } }
+            .onDisappear { controller.pop("details") }
         } else {
             Text("This game is no longer on the shelf.").padding()
         }
@@ -82,6 +94,8 @@ struct DetailView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(r.blocks)
+                .padRing(ring("play"))
+                .id("play")
             }
             Spacer()
         }
@@ -177,6 +191,9 @@ struct DetailView: View {
                     ))
                     .fixedSize()
                     .font(Theme.rounded(15, .medium))
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .padRing(ring("needsDrive"), cornerRadius: 12)
+                    .id("needsDrive")
                 }
                 if let img {
                     Text("Game file: \(img.path)  ·  \(ByteCountFormatter.string(fromByteCount: img.size, countStyle: .file))\(img.sidecar != nil ? "  ·  has its ID file" : "")")
@@ -184,12 +201,30 @@ struct DetailView: View {
                 }
                 if drive.isConnected {
                     HStack(spacing: 10) {
-                        Button { linking = true } label: { Label(img == nil ? "Link game file" : "Change game file", systemImage: "link") }
+                        Button { linking.toggle() } label: { Label(img == nil ? "Link game file" : "Change game file", systemImage: "link") }
+                            .padRing(ring("link"), cornerRadius: 10).id("link")
                         if drive.links[g.id] != nil {
                             Button(role: .destructive) { drive.unlink(g) } label: { Label("Unlink", systemImage: "link.badge.plus") }
+                                .padRing(ring("unlink"), cornerRadius: 10).id("unlink")
                         }
                     }
                     .buttonStyle(.bordered)
+                    if linking {
+                        let imgs = drive.unlinkedImages(excluding: g)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(imgs.isEmpty ? "No other game files on the drive." : "Which file is this game's? Den remembers its fingerprint and only lets the game start when that exact file is on the drive.")
+                                .font(.footnote).foregroundStyle(Theme.inkSoft)
+                            ForEach(Array(imgs.enumerated()), id: \.element.id) { i, im in
+                                Button { pick(im, g) } label: {
+                                    Label("\(im.path)  (\(ByteCountFormatter.string(fromByteCount: im.size, countStyle: .file)))", systemImage: "doc")
+                                }
+                                .padRing(ring("pick-\(i)"), cornerRadius: 10).id("pick-\(i)")
+                            }
+                            Button("Cancel") { linking = false }
+                                .padRing(ring("pick-cancel"), cornerRadius: 10).id("pick-cancel")
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
                 if let linkError { Text(linkError).font(.footnote).foregroundStyle(.red) }
                 if g.fromDrive == true {
@@ -199,15 +234,75 @@ struct DetailView: View {
             }
         }
         .padding(.horizontal, 28)
-        .confirmationDialog("Which file on the drive is this game's?", isPresented: $linking, titleVisibility: .visible) {
-            ForEach(drive.unlinkedImages(excluding: g)) { img in
-                Button("\(img.path) (\(ByteCountFormatter.string(fromByteCount: img.size, countStyle: .file)))") {
-                    Task { linkError = await drive.link(img, to: g) }
-                }
+    }
+
+    private func pick(_ im: DriveImage, _ g: Game) {
+        linking = false
+        if controller.connected { pad = "link" }
+        Task { linkError = await drive.link(im, to: g) }
+    }
+
+    // MARK: controller
+
+    private func ring(_ id: String) -> Bool { controller.connected && pad == id }
+
+    /// Everything the controller can select on this page, top to bottom.
+    private func padItems(_ g: Game) -> [String] {
+        var items = ["play", "needsDrive"]
+        if drive.isConnected {
+            items.append("link")
+            if drive.links[g.id] != nil { items.append("unlink") }
+            if linking {
+                items += drive.unlinkedImages(excluding: g).indices.map { "pick-\($0)" }
+                items.append("pick-cancel")
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Den remembers the file's fingerprint and only lets the game start when that exact file is on the drive.")
+        }
+        items += ["refresh", "remove"]
+        return items
+    }
+
+    private func handlePad(_ e: ControllerInput.Event) {
+        guard let g = library.games.first(where: { $0.id == gameID }) else { dismiss(); return }
+        switch e {
+        case .b:
+            if showEdit { showEdit = false }
+            else if linking { linking = false; pad = "link" }
+            else { dismiss() }
+        case .menu:
+            if library.launch(g) { dismiss() }
+        case .up, .left: pad = PadNav.step(padItems(g), from: pad, by: -1)
+        case .down, .right: pad = PadNav.step(padItems(g), from: pad, by: 1)
+        case .a:
+            UISound.select.play()
+            switch pad ?? "play" {
+            case "play": if library.launch(g) { dismiss() }
+            case "needsDrive":
+                let now = g.needsDrive ?? (g.titleID != nil)
+                library.update(g.id) { $0.needsDrive = !now }
+            case "link": linking.toggle()
+            case "unlink": drive.unlink(g); pad = "link"
+            case "pick-cancel": linking = false; pad = "link"
+            case "refresh": Task { await library.fetchInfo(for: g.id, force: true) }
+            case "remove": removeTapped(g)
+            case let p where p.hasPrefix("pick-"):
+                let imgs = drive.unlinkedImages(excluding: g)
+                if let i = Int(p.dropFirst(5)), imgs.indices.contains(i) { pick(imgs[i], g) }
+            default: break
+            }
+        default: break
+        }
+    }
+
+    /// Removing needs two presses, so a stray tap or A can't take a game off the shelf.
+    private func removeTapped(_ g: Game) {
+        if removeArmed {
+            library.remove(g.id); dismiss()
+        } else {
+            removeArmed = true
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                removeArmed = false
+            }
         }
     }
 
@@ -219,6 +314,7 @@ struct DetailView: View {
                     Button {
                         Task { await library.fetchInfo(for: g.id, force: true) }
                     } label: { Label("Refresh details", systemImage: "arrow.clockwise") }
+                    .padRing(ring("refresh"), cornerRadius: 10).id("refresh")
                     Button {
                         editingID = g.titleID ?? ""
                         editingName = g.customName ?? ""
@@ -226,8 +322,9 @@ struct DetailView: View {
                     } label: { Label("Edit name or title ID", systemImage: "pencil") }
                     Spacer()
                     Button(role: .destructive) {
-                        library.remove(g.id); dismiss()
-                    } label: { Label("Remove", systemImage: "minus.circle") }
+                        removeTapped(g)
+                    } label: { Label(removeArmed ? "Press again to remove" : "Remove", systemImage: "minus.circle") }
+                    .padRing(ring("remove"), cornerRadius: 10).id("remove")
                 }
                 .buttonStyle(.bordered)
                 Text("LiveContainer folder: \(g.id)\(g.isShared ? "  ·  shared" : "")")
