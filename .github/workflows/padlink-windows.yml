@@ -80,6 +80,11 @@ jobs:
           set -euo pipefail
           export PATH="$PATH:$(cygpath "$NODEJS_PATH")"
           cd "$(cygpath "$RUNNER_TEMP")/apollo"
+          # Use MSYS2's own Boost: the engine's pinned Boost download no longer configures with current CMake
+          BV="$(pacman -Q mingw-w64-ucrt-x86_64-boost | awk '{print $2}' | cut -d- -f1)"
+          echo "system Boost $BV"
+          sed -i -E "s/set\(BOOST_VERSION \"[0-9.]+\"\)/set(BOOST_VERSION \"$BV\")/" cmake/dependencies/Boost_Sunshine.cmake
+          grep -n "set(BOOST_VERSION" cmake/dependencies/Boost_Sunshine.cmake
           cmake -B build -G Ninja -S . \
             -DCMAKE_BUILD_TYPE=Release \
             -DSUNSHINE_ASSETS_DIR=assets \
