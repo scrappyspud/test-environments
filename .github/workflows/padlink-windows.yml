@@ -45,10 +45,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.engine_tag || 'v0.4.8' }}
         run: |
-          $rel = gh api "repos/ClassicOldSong/Apollo/releases/tags/$env:TAG" | ConvertFrom-Json
-          $rel.assets | ForEach-Object { "asset: $($_.name)  $([math]::Round($_.size/1MB,1)) MB" }
+          # Prefer the requested tag; otherwise the newest release that ships a Windows installer
+          $rels = gh api "repos/ClassicOldSong/Apollo/releases?per_page=30" | ConvertFrom-Json
+          $rels | Select-Object -First 8 | ForEach-Object { "release $($_.tag_name) ($($_.published_at)) prerelease=$($_.prerelease): $(($_.assets | ForEach-Object name) -join ', ')" }
+          $withExe = $rels | Where-Object { $_.assets | Where-Object { $_.name -like '*.exe' } }
+          $rel = $withExe | Where-Object { $_.tag_name -eq $env:TAG } | Select-Object -First 1
+          if (-not $rel) { $rel = $withExe | Where-Object { -not $_.prerelease } | Select-Object -First 1 }
+          if (-not $rel) { Write-Error "No release with a Windows installer found"; exit 1 }
+          "using release $($rel.tag_name)"
           $exe = $rel.assets | Where-Object { $_.name -like '*.exe' } | Select-Object -First 1
-          if (-not $exe) { Write-Error "No .exe installer in release $env:TAG"; exit 1 }
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/out/engine" | Out-Null
           $dest = "$env:RUNNER_TEMP/out/engine/ApolloSetup.exe"
           Invoke-WebRequest -Uri $exe.browser_download_url -OutFile $dest
