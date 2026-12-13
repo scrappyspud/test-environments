@@ -156,6 +156,9 @@ jobs:
         if: ${{ inputs.fg == 'metalfx-predict' }}
         run: python3 self/.github/tools/mfx/predict.py "$RUNNER_TEMP/nx"   # DM_FRAMEGEN_PREDICT=1 in env.txt; off, the frames are MetalFX's as with metalfx
 
+      - name: Frame rate and render scale settings (one Switch 2 build; nothing changes for other games)
+        run: python3 self/.github/tools/rscale.py "$RUNNER_TEMP/nx"
+
       - name: Selected shaders for the iPad
         if: ${{ inputs.shaders == 'selected' }}
         run: python3 self/.github/tools/seen_ios.py "$RUNNER_TEMP/nx"
