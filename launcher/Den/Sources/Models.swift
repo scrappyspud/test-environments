@@ -290,6 +290,7 @@ final class Library: ObservableObject {
     /// Backs up each game's settings and puts them back into a freshly installed game.
     func restoreSettings() {
         crashNotes = SessionEvents.lastEndings(games)
+        LogMirror.sync(games)
         let names = SettingsVault.sync(games)
         if !names.isEmpty {
             lastMessage = "Settings put back for \(names.joined(separator: ", "))."

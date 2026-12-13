@@ -15,6 +15,7 @@ struct DetailView: View {
     @State private var pad: String? = "play"     // what the controller has selected
     @State private var removeArmed = false
     @State private var showGameSettings = false
+    @State private var shareURL: URL?
     @State private var config = DenGameConfig()
     @State private var configError: String?
     @ObservedObject private var cloud = CloudSaves.shared
@@ -56,6 +57,9 @@ struct DetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { Backdrop(bannerURL: game.heroURL) }
             .sheet(isPresented: $showEdit) { editSheet(game) }
+            .sheet(item: Binding(get: { shareURL.map { SharedFile(url: $0) } }, set: { shareURL = $0?.url })) { f in
+                ShareSheet(items: [f.url])
+            }
             .sheet(isPresented: $showGameSettings, onDismiss: { config = GameConfig.read(game) }) {
                 GameSettingsView(game: game).environmentObject(controller)
             }
@@ -270,6 +274,9 @@ struct DetailView: View {
                         }
                         .buttonStyle(.bordered)
                         .padRing(ring("gameSettings"), cornerRadius: 10).id("gameSettings")
+                        Button { shareLog(g) } label: { Label("Share log", systemImage: "doc.text") }
+                            .buttonStyle(.bordered)
+                            .padRing(ring("shareLog"), cornerRadius: 10).id("shareLog")
                     }
                 } else {
                     Text("To change this game's settings from Den, make it a shared app: in LiveContainer, open the game's settings and choose Convert to Shared App. Its save moves with it.")
@@ -282,6 +289,11 @@ struct DetailView: View {
             }
         }
         .padding(.horizontal, 28)
+    }
+
+    private func shareLog(_ g: Game) {
+        if let u = LogMirror.latest(g) { shareURL = u }
+        else { configError = "No log yet. The game writes one the first time it runs." }
     }
 
     private func cloudText(_ cs: CloudSaveInfo?) -> String {
@@ -313,7 +325,7 @@ struct DetailView: View {
                 items.append("pick-cancel")
             }
         }
-        if GameConfig.isReachable(g) { items += ["skipScreen", "gameSettings"] }
+        if GameConfig.isReachable(g) { items += ["skipScreen", "gameSettings", "shareLog"] }
         items += ["refresh", "pin", "remove"]
         return items
     }
@@ -324,6 +336,7 @@ struct DetailView: View {
         case .b:
             if showEdit { showEdit = false }
             else if showGameSettings { showGameSettings = false }
+            else if shareURL != nil { shareURL = nil }
             else if linking { linking = false; pad = "link" }
             else { dismiss() }
         case .menu:
@@ -345,6 +358,7 @@ struct DetailView: View {
                 config.skipScreen.toggle()
                 configError = GameConfig.write(config, for: g)
             case "gameSettings": showGameSettings = true
+            case "shareLog": shareLog(g)
             case "remove": removeTapped(g)
             case "pin": library.togglePin(g.id)
             case let p where p.hasPrefix("pick-"):
@@ -451,3 +465,5 @@ struct StatBox: View {
         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
+
+private struct SharedFile: Identifiable { let url: URL; var id: String { url.path } }
