@@ -1,7 +1,9 @@
 name: padlink-windows
 
-# Builds the PadLink tray app for Windows and bundles the streaming engine's official installer
-# (ClassicOldSong/Apollo, GPLv3) next to it. Download the zip, unzip it anywhere, run PadLink.exe.
+# Builds the PadLink tray app for Windows and the streaming engine (ClassicOldSong/Apollo, GPLv3)
+# from source, then bundles them. Download the zip, unzip it anywhere, run PadLink.exe.
+# The engine is built from source because its last published installer (v0.4.6) predates the fix
+# for CVE-2026-32253 (critical login bypass), which is only on its main branch.
 # No secrets are used.
 
 on:
@@ -12,17 +14,99 @@ on:
       - ".github/workflows/padlink-windows.yml"
   workflow_dispatch:
     inputs:
-      engine_tag:
-        description: "Engine release tag to bundle"
+      engine_commit:
+        description: "Engine (Apollo) commit to build (blank = the tested one, includes the CVE-2026-32253 fix)"
         required: false
         type: string
-        default: "v0.4.8"
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
+  engine:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      ENGINE_COMMIT: ${{ inputs.engine_commit || 'adc5c5a0bd80831ce495434bb16aee2cd4175fb8' }}
+    steps:
+      - name: Fetch the engine source
+        shell: pwsh
+        run: |
+          git clone -q https://github.com/ClassicOldSong/Apollo.git "$env:RUNNER_TEMP/apollo"
+          git -C "$env:RUNNER_TEMP/apollo" checkout -q $env:ENGINE_COMMIT
+          git -C "$env:RUNNER_TEMP/apollo" submodule update --init --recursive -q
+          git -C "$env:RUNNER_TEMP/apollo" log -1 --format="engine commit %h (%cd) %s"
+          # Make sure the login-bypass fix is present before building
+          $bad = Select-String -Path "$env:RUNNER_TEMP/apollo/src/crypto.cpp" -Pattern "case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"
+          if ($bad) { Write-Error "This engine commit is missing the CVE-2026-32253 fix"; exit 1 }
+          "CVE-2026-32253 fix present"
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ucrt64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-cppwinrt
+            mingw-w64-ucrt-x86_64-curl-winssl
+            mingw-w64-ucrt-x86_64-MinHook
+            mingw-w64-ucrt-x86_64-miniupnpc
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-nsis
+            mingw-w64-ucrt-x86_64-onevpl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-ninja
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+
+      - name: Node path
+        shell: pwsh
+        run: |
+          $n = Split-Path -Parent (Get-Command node).Source
+          "NODEJS_PATH=$n" >> $env:GITHUB_ENV
+
+      - name: Build the engine
+        run: |
+          set -euo pipefail
+          export PATH="$PATH:$(cygpath "$NODEJS_PATH")"
+          cd "$(cygpath "$RUNNER_TEMP")/apollo"
+          cmake -B build -G Ninja -S . \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSUNSHINE_ASSETS_DIR=assets \
+            -DSUNSHINE_ENABLE_TRAY=OFF \
+            -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF
+          ninja -C build
+          cd build
+          cpack -G NSIS
+          ls -la *.exe
+
+      - name: Collect the installer
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem "$env:RUNNER_TEMP/apollo/build" -Filter "*.exe" | Where-Object { $_.Name -notlike "sunshine*" } | Select-Object -First 1
+          if (-not $exe) { Write-Error "No installer produced"; exit 1 }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/engine" | Out-Null
+          Copy-Item $exe.FullName "$env:RUNNER_TEMP/engine/ApolloSetup.exe"
+          "engine installer: $($exe.Name)  sha256 $((Get-FileHash "$env:RUNNER_TEMP/engine/ApolloSetup.exe" -Algorithm SHA256).Hash)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-installer
+          path: ${{ runner.temp }}/engine/ApolloSetup.exe
+          retention-days: 3
+
   build:
+    needs: engine
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -39,27 +123,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem "$env:RUNNER_TEMP/out"
 
-      - name: Fetch the engine installer
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.engine_tag || 'v0.4.8' }}
-        run: |
-          # Prefer the requested tag; otherwise the newest release that ships a Windows installer
-          $rels = gh api "repos/ClassicOldSong/Apollo/releases?per_page=30" | ConvertFrom-Json
-          $rels | Select-Object -First 8 | ForEach-Object { "release $($_.tag_name) ($($_.published_at)) prerelease=$($_.prerelease): $(($_.assets | ForEach-Object name) -join ', ')" }
-          $withExe = $rels | Where-Object { $_.assets | Where-Object { $_.name -like '*.exe' } }
-          $rel = $withExe | Where-Object { $_.tag_name -eq $env:TAG } | Select-Object -First 1
-          if (-not $rel) { $rel = $withExe | Where-Object { -not $_.prerelease } | Select-Object -First 1 }
-          if (-not $rel) { Write-Error "No release with a Windows installer found"; exit 1 }
-          "using release $($rel.tag_name)"
-          $exe = $rel.assets | Where-Object { $_.name -like '*.exe' } | Select-Object -First 1
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/out/engine" | Out-Null
-          $dest = "$env:RUNNER_TEMP/out/engine/ApolloSetup.exe"
-          Invoke-WebRequest -Uri $exe.browser_download_url -OutFile $dest
-          $sig = Get-AuthenticodeSignature $dest
-          "engine: $($exe.name)  sha256 $((Get-FileHash $dest -Algorithm SHA256).Hash)"
-          "signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-installer
+          path: ${{ runner.temp }}/out/engine
 
       - name: Add the readme
         shell: pwsh
@@ -69,7 +136,7 @@ jobs:
           ===================
           1. Unzip this folder somewhere permanent (for example Documents\PadLink).
           2. Run PadLink.exe. It asks for permission once, installs the display engine
-             (engine\ApolloSetup.exe, from github.com/ClassicOldSong/Apollo, GPLv3)
+             (engine\ApolloSetup.exe, built from github.com/ClassicOldSong/Apollo, GPLv3)
              and sets it to use your Intel graphics.
           3. Double-click the PadLink tray icon and scan the code with PadLink on your iPad.
 
