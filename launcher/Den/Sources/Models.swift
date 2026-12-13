@@ -171,6 +171,8 @@ final class Library: ObservableObject {
         guard !games.isEmpty else { return }
         let i = games.firstIndex(where: { $0.id == focused?.id }) ?? 0
         let j = min(max(i + offset, 0), games.count - 1)
+        guard games[j].id != focused?.id else { return }
+        UISound.move.play()
         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { focusedID = games[j].id }
     }
 
@@ -218,6 +220,7 @@ final class Library: ObservableObject {
 
     func launch(_ game: Game) {
         focusedID = game.id
+        UISound.launch.play()
         guard let url = LCBridge.launchURL(folder: game.id, scheme: lcScheme) else { return }
         let pending = PendingLaunch(gameID: game.id, start: Date())
         if let d = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(d, forKey: pendingKey) }

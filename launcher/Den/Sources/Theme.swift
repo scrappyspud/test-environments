@@ -154,3 +154,28 @@ struct Backdrop: View {
         .animation(.easeInOut(duration: 0.5), value: bannerURL)
     }
 }
+
+extension ImageCache {
+    /// Average brightness (0 to 1) of the top quarter of a picture, where the top bar sits.
+    static func topBrightness(_ image: UIImage) -> Double? {
+        guard let cg = image.cgImage else { return nil }
+        let band = CGRect(x: 0, y: 0, width: cg.width, height: max(1, cg.height / 4))
+        guard let top = cg.cropping(to: band) else { return nil }
+        let w = 16, h = 4
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let ok: Bool = px.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(top, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard ok else { return nil }
+        var sum = 0.0
+        for i in stride(from: 0, to: px.count, by: 4) {
+            sum += 0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])
+        }
+        return sum / Double(w * h) / 255
+    }
+}

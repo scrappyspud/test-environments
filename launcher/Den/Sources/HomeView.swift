@@ -19,8 +19,10 @@ enum DenSheet: Identifiable, Equatable {
 struct HomeView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var controller: ControllerInput
+    @EnvironmentObject var drive: GameDrive
     @State private var sheet: DenSheet?
     @State private var toast: String?
+    @State private var brightTop = false   // the banner behind the top bar is light: use dark text
 
     var body: some View {
         ZStack {
@@ -35,7 +37,7 @@ struct HomeView: View {
         .background {
             ZStack {
                 Backdrop(bannerURL: library.focused?.meta?.bannerURL)
-                if !library.games.isEmpty { HeroBanner(url: library.focused?.meta?.bannerURL) }
+                if !library.games.isEmpty { HeroBanner(url: library.focused?.meta?.bannerURL, brightTop: brightTop) }
             }
         }
         // Details and stats cover the whole screen, console style; settings and adding stay as sheets.
@@ -48,6 +50,7 @@ struct HomeView: View {
             }
             .environmentObject(library)
             .environmentObject(controller)
+            .environmentObject(drive)
             .preferredColorScheme(.dark)
             .tint(Theme.accent)
         }
@@ -60,10 +63,21 @@ struct HomeView: View {
             }
             .environmentObject(library)
             .environmentObject(controller)
+            .environmentObject(drive)
             .preferredColorScheme(.dark)
             .tint(Theme.accent)
         }
         .onAppear { controller.onEvent = handle }
+        .task(id: library.focused?.meta?.bannerURL) {
+            guard let s = library.focused?.meta?.bannerURL, let u = URL(string: s),
+                  let img = await ImageCache.load(u), let b = ImageCache.topBrightness(img) else {
+                withAnimation { brightTop = false }; return
+            }
+            withAnimation(.easeInOut(duration: 0.4)) { brightTop = b > 0.62 }
+        }
+        .onChange(of: sheet) { old, new in
+            if new == nil, old != nil { UISound.back.play() } else if new != nil, old == nil { UISound.select.play() }
+        }
         .onChange(of: library.lastMessage) { _, msg in
             guard let msg else { return }
             withAnimation(.spring) { toast = msg }
@@ -95,7 +109,7 @@ struct HomeView: View {
         GeometryReader { geo in
             let compact = geo.size.width < 700
             VStack(alignment: .leading, spacing: compact ? 14 : 20) {
-                TopBar(sheet: $sheet)
+                TopBar(sheet: $sheet, brightTop: brightTop && !library.games.isEmpty)
                 Spacer(minLength: 0)
                 if let g = library.focused {
                     Hero(game: g, compact: compact)
@@ -158,30 +172,38 @@ struct TopBar: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var controller: ControllerInput
     @Binding var sheet: DenSheet?
+    var brightTop: Bool
     @AppStorage("den.playerName") private var playerName = ""   // redraws the greeting when it changes
+
+    private var ink: Color { brightTop ? Color(red: 0.11, green: 0.12, blue: 0.16) : Theme.ink }
+    private var inkSoft: Color { ink.opacity(0.78) }
 
     var body: some View {
         HStack(spacing: 14) {
             Text("Den")
                 .font(Theme.rounded(26, .heavy))
-                .foregroundStyle(Theme.ink)
+                .foregroundStyle(ink)
             Text(greeting)
                 .font(Theme.rounded(17, .medium))
-                .foregroundStyle(Theme.inkSoft)
+                .foregroundStyle(inkSoft)
             Spacer()
+            DriveBadge(ink: ink)
+                .onTapGesture { sheet = .settings }
             if controller.connected {
                 Image(systemName: "gamecontroller.fill")
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(brightTop ? ink : Theme.accent)
                     .accessibilityLabel("Controller connected")
             }
             TimelineView(.everyMinute) { ctx in
                 Text(ctx.date.formatted(date: .omitted, time: .shortened))
                     .font(Theme.rounded(17, .semibold))
-                    .foregroundStyle(Theme.ink)
+                    .foregroundStyle(ink)
                     .monospacedDigit()
             }
-            BatteryBadge()
+            BatteryBadge(ink: inkSoft)
         }
+        .shadow(color: (brightTop ? Color.white : Color.black).opacity(0.35), radius: 6)
+        .animation(.easeInOut(duration: 0.4), value: brightTop)
     }
 
     private var greeting: String {
@@ -196,6 +218,7 @@ struct TopBar: View {
 }
 
 struct BatteryBadge: View {
+    var ink: Color
     @State private var level: Float = -1
     @State private var charging = false
     var body: some View {
@@ -204,7 +227,7 @@ struct BatteryBadge: View {
             if level >= 0 { Text("\(Int(level * 100))%").monospacedDigit() }
         }
         .font(Theme.rounded(15, .medium))
-        .foregroundStyle(Theme.inkSoft)
+        .foregroundStyle(ink)
         .onAppear(perform: read)
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in read() }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in read() }
@@ -271,6 +294,7 @@ struct Shelf: View {
                                 if g.id == library.focused?.id {
                                     sheet = .details(g.id)
                                 } else {
+                                    UISound.move.play()
                                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { library.focusedID = g.id }
                                 }
                             }
@@ -301,6 +325,7 @@ struct Shelf: View {
 /// The selected game's banner, sharp across the top of the screen and fading into the backdrop.
 struct HeroBanner: View {
     var url: String?
+    var brightTop: Bool
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
@@ -318,7 +343,8 @@ struct HeroBanner: View {
                         .transition(.opacity)
                 }
                 // keeps the top bar readable over bright art
-                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [(brightTop ? Color.white : Color.black).opacity(0.4), .clear],
+                               startPoint: .top, endPoint: .bottom)
                     .frame(height: 170)
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)

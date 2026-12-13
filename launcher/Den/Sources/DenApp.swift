@@ -4,6 +4,7 @@ import SwiftUI
 struct DenApp: App {
     @StateObject private var library = Library()
     @StateObject private var controller = ControllerInput()
+    @StateObject private var drive = GameDrive()
     @Environment(\.scenePhase) private var phase
     @State private var wasInBackground = false
 
@@ -12,6 +13,7 @@ struct DenApp: App {
             HomeView()
                 .environmentObject(library)
                 .environmentObject(controller)
+                .environmentObject(drive)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
                 .onAppear {
@@ -31,6 +33,7 @@ struct DenApp: App {
                     library.closePendingSession()
                     _ = library.syncShared(autoAddGames: true)
                 }
+                drive.refresh()
             default:
                 break
             }

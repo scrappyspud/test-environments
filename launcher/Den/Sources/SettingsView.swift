@@ -7,6 +7,10 @@ struct SettingsView: View {
     @AppStorage("den.lcScheme") private var lcScheme = "livecontainer"
     @AppStorage("den.region") private var region = "GB"
     @AppStorage("den.playerName") private var playerName = ""
+    @AppStorage("den.sounds") private var sounds = true
+    @EnvironmentObject var drive: GameDrive
+    @State private var picking = false
+    @State private var driveError: String?
     @State private var listStatus = ""
     @State private var busy = false
     @State private var groupStatus = LCBridge.statusText
@@ -17,8 +21,20 @@ struct SettingsView: View {
                 Section {
                     TextField("Your name (optional)", text: $playerName)
                         .textInputAutocapitalization(.words)
+                    Toggle("UI sounds", isOn: $sounds)
                 } header: { Text("You") } footer: {
-                    Text("Used in the greeting and on your stats. Leave it empty for a plain greeting.")
+                    Text("Your name is used in the greeting and on your stats. Leave it empty for a plain greeting. Sounds follow the silent switch.")
+                }
+
+                Section {
+                    LabeledContent("Status", value: drive.detailText)
+                    Button(drive.isSetUp ? "Pick the drive folder again" : "Pick your Game Drive folder") { picking = true }
+                    if drive.isSetUp {
+                        Button("Forget this drive", role: .destructive) { drive.forget() }
+                    }
+                    if let driveError { Text(driveError).foregroundStyle(.red) }
+                } header: { Text("Game Drive") } footer: {
+                    Text("With the drive plugged in, pick the folder that holds your game files (the drive itself is fine). Den puts a tiny hidden tag file (.den-drive) there, so only this exact drive shows as connected.")
                 }
 
                 Section {
@@ -83,6 +99,12 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear(perform: refreshListStatus)
+            .sheet(isPresented: $picking) {
+                DriveFolderPicker { url in
+                    picking = false
+                    driveError = drive.adopt(url)
+                }
+            }
             .onChange(of: region) { _, _ in refreshListStatus() }
         }
     }
