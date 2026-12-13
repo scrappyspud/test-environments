@@ -17,6 +17,8 @@ struct SettingsView: View {
     @EnvironmentObject var controller: ControllerInput
     @State private var pad: String? = "sounds"
     @State private var forgetArmed = false
+    @State private var pickingCloud = false
+    @ObservedObject private var cloud = CloudSaves.shared
 
     var body: some View {
         NavigationStack {
@@ -41,6 +43,18 @@ struct SettingsView: View {
                     if let driveError { Text(driveError).foregroundStyle(.red) }
                 } header: { Text("Game Drive") } footer: {
                     Text("With the drive plugged in, pick the folder that holds your game files (the drive itself is fine). Den puts a tiny hidden tag file (.den-drive) there, so only this exact drive shows as connected.")
+                }
+
+                Section {
+                    LabeledContent("Status", value: cloud.statusLine)
+                    Button(cloud.isSetUp ? "Pick the cloud saves folder again" : "Pick nxnative's cloud saves folder") { pickingCloud = true }
+                        .padRow("pickCloud", pad, controller)
+                    if cloud.isSetUp {
+                        Button("Forget this folder", role: .destructive) { cloud.forget() }
+                            .padRow("forgetCloud", pad, controller)
+                    }
+                } header: { Text("Cloud saves") } footer: {
+                    Text("nxnative syncs saves itself: turn it on once in each game's Cloud saves row (on nxnative's settings screen) and pick an iCloud Drive folder. Pick the same folder here, and each game's page shows when its save was last sent. Den only reads it.")
                 }
 
                 Section {
@@ -115,6 +129,12 @@ struct SettingsView: View {
             .onAppear { controller.push("settings") { handlePad($0) } }
             .onDisappear { controller.pop("settings") }
             .onAppear(perform: refreshListStatus)
+            .sheet(isPresented: $pickingCloud) {
+                DriveFolderPicker { url in
+                    pickingCloud = false
+                    driveError = cloud.adopt(url)
+                }
+            }
             .sheet(isPresented: $picking) {
                 DriveFolderPicker { url in
                     picking = false
@@ -148,6 +168,8 @@ struct SettingsView: View {
     private var padItems: [String] {
         var items = ["sounds", "pickDrive"]
         if drive.isSetUp { items.append("forgetDrive") }
+        items.append("pickCloud")
+        if cloud.isSetUp { items.append("forgetCloud") }
         items += ["lc", "checkLC", "region", "download", "clearArt"]
         return items
     }
@@ -158,8 +180,8 @@ struct SettingsView: View {
     }
 
     private func handlePad(_ e: ControllerInput.Event) {
-        if picking {
-            if e == .b { picking = false }   // the system folder picker needs touch
+        if picking || pickingCloud {
+            if e == .b { picking = false; pickingCloud = false }   // the system folder picker needs touch
             return
         }
         switch e {
@@ -176,6 +198,8 @@ struct SettingsView: View {
             case "sounds": sounds.toggle()
             case "pickDrive": picking = true
             case "forgetDrive": forgetTapped()
+            case "pickCloud": pickingCloud = true
+            case "forgetCloud": cloud.forget(); pad = "pickCloud"
             case "lc": lcScheme = cycle(lcScheme, in: ["livecontainer", "livecontainer2", "livecontainer3"], by: 1)
             case "checkLC":
                 LCBridge.refreshGroup()
@@ -269,15 +293,5 @@ struct AddGameView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear { shared = library.syncShared(autoAddGames: false) }
         }
-    }
-}
-
-
-private extension View {
-    /// Highlights a Settings row when the controller has it selected.
-    func padRow(_ id: String, _ pad: String?, _ controller: ControllerInput) -> some View {
-        self
-            .listRowBackground((controller.connected && pad == id) ? Theme.accent.opacity(0.28) : nil)
-            .id(id)
     }
 }

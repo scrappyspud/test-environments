@@ -14,6 +14,10 @@ struct DetailView: View {
     @State private var showEdit = false
     @State private var pad: String? = "play"     // what the controller has selected
     @State private var removeArmed = false
+    @State private var showGameSettings = false
+    @State private var config = DenGameConfig()
+    @State private var configError: String?
+    @ObservedObject private var cloud = CloudSaves.shared
 
     var body: some View {
         if let game = library.games.first(where: { $0.id == gameID }) {
@@ -24,6 +28,7 @@ struct DetailView: View {
                             banner(game).id("top")
                             header(game)
                             driveCard(game)
+                            gameCard(game)
                             yourTime(game)
                             about(game)
                             screenshots(game)
@@ -51,7 +56,13 @@ struct DetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { Backdrop(bannerURL: game.heroURL) }
             .sheet(isPresented: $showEdit) { editSheet(game) }
-            .onAppear { controller.push("details") { handlePad($0) } }
+            .sheet(isPresented: $showGameSettings, onDismiss: { config = GameConfig.read(game) }) {
+                GameSettingsView(game: game).environmentObject(controller)
+            }
+            .onAppear {
+                controller.push("details") { handlePad($0) }
+                config = GameConfig.read(game)
+            }
             .onDisappear { controller.pop("details") }
         } else {
             Text("This game is no longer on the shelf.").padding()
@@ -236,6 +247,51 @@ struct DetailView: View {
         .padding(.horizontal, 28)
     }
 
+    private func gameCard(_ g: Game) -> some View {
+        let reachable = GameConfig.isReachable(g)
+        let cs = cloud.info(titleID: g.titleID)
+        let _ = cloud.revision
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Game settings and cloud save").font(Theme.rounded(20, .bold)).foregroundStyle(Theme.ink)
+                if reachable {
+                    HStack {
+                        Toggle("Skip nxnative's settings screen", isOn: Binding(
+                            get: { config.skipScreen },
+                            set: { config.skipScreen = $0; configError = GameConfig.write(config, for: g) }))
+                            .font(Theme.rounded(16, .medium))
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .padRing(ring("skipScreen"), cornerRadius: 12)
+                            .id("skipScreen")
+                    }
+                    HStack(spacing: 10) {
+                        Button { showGameSettings = true } label: {
+                            Label(config.values.isEmpty ? "Game settings" : "Game settings (\(config.values.count) set in Den)", systemImage: "slider.horizontal.3")
+                        }
+                        .buttonStyle(.bordered)
+                        .padRing(ring("gameSettings"), cornerRadius: 10).id("gameSettings")
+                    }
+                } else {
+                    Text("To change this game's settings from Den, make it a shared app: in LiveContainer, open the game's settings and choose Convert to Shared App. Its save moves with it.")
+                        .font(.footnote).foregroundStyle(Theme.inkSoft)
+                }
+                if let configError { Text(configError).font(.footnote).foregroundStyle(.red) }
+                Label(cloudText(cs), systemImage: cs == nil ? "icloud.slash" : "icloud")
+                    .font(Theme.rounded(15, .medium))
+                    .foregroundStyle(cs == nil ? Theme.inkSoft : Theme.ink)
+            }
+        }
+        .padding(.horizontal, 28)
+    }
+
+    private func cloudText(_ cs: CloudSaveInfo?) -> String {
+        guard cloud.isSetUp else { return "Cloud save: pick nxnative's cloud folder in Den's Settings to see it here." }
+        guard let cs else { return "Cloud save: none for this game yet." }
+        if cs.notDownloaded { return "Cloud save: in iCloud, downloading to this iPad." }
+        let when = Stats.relative(cs.saved)
+        return cs.device.isEmpty ? "Cloud save: sent \(when)" : "Cloud save: sent \(when) from \(cs.device)"
+    }
+
     private func pick(_ im: DriveImage, _ g: Game) {
         linking = false
         if controller.connected { pad = "link" }
@@ -257,6 +313,7 @@ struct DetailView: View {
                 items.append("pick-cancel")
             }
         }
+        if GameConfig.isReachable(g) { items += ["skipScreen", "gameSettings"] }
         items += ["refresh", "remove"]
         return items
     }
@@ -266,6 +323,7 @@ struct DetailView: View {
         switch e {
         case .b:
             if showEdit { showEdit = false }
+            else if showGameSettings { showGameSettings = false }
             else if linking { linking = false; pad = "link" }
             else { dismiss() }
         case .menu:
@@ -283,6 +341,10 @@ struct DetailView: View {
             case "unlink": drive.unlink(g); pad = "link"
             case "pick-cancel": linking = false; pad = "link"
             case "refresh": Task { await library.fetchInfo(for: g.id, force: true) }
+            case "skipScreen":
+                config.skipScreen.toggle()
+                configError = GameConfig.write(config, for: g)
+            case "gameSettings": showGameSettings = true
             case "remove": removeTapped(g)
             case let p where p.hasPrefix("pick-"):
                 let imgs = drive.unlinkedImages(excluding: g)

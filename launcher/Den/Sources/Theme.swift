@@ -224,3 +224,12 @@ enum PadNav {
         return items[n]
     }
 }
+
+extension View {
+    /// Highlights a Settings row when the controller has it selected.
+    func padRow(_ id: String, _ pad: String?, _ controller: ControllerInput) -> some View {
+        self
+            .listRowBackground((controller.connected && pad == id) ? Theme.accent.opacity(0.28) : nil)
+            .id(id)
+    }
+}
