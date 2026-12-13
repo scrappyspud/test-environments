@@ -12,7 +12,6 @@ struct DetailView: View {
     var body: some View {
         if let game = library.games.first(where: { $0.id == gameID }) {
             ZStack(alignment: .topTrailing) {
-                Backdrop(bannerURL: game.meta?.bannerURL)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         banner(game)
@@ -34,6 +33,8 @@ struct DetailView: View {
                 .padding(18)
                 .accessibilityLabel("Close")
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { Backdrop(bannerURL: game.meta?.bannerURL) }
             .sheet(isPresented: $showEdit) { editSheet(game) }
         } else {
             Text("This game is no longer on the shelf.").padding()
@@ -46,6 +47,7 @@ struct DetailView: View {
             RemoteImage(url: g.meta?.bannerURL)
             LinearGradient(colors: [.clear, Theme.bottom.opacity(0.9)], startPoint: .center, endPoint: .bottom)
         }
+        .frame(maxWidth: .infinity)
         .frame(height: 300)
         .clipped()
     }

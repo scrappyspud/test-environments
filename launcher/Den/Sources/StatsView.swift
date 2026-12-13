@@ -16,7 +16,6 @@ struct StatsView: View {
         let top = ranked.first?.time ?? 1
 
         ZStack(alignment: .topTrailing) {
-            Backdrop(bannerURL: ranked.first?.game.meta?.bannerURL)
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Text("Your stats, Sir")
@@ -89,6 +88,8 @@ struct StatsView: View {
             .padding(18)
             .accessibilityLabel("Close")
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { Backdrop(bannerURL: ranked.first?.game.meta?.bannerURL) }
     }
 }
 

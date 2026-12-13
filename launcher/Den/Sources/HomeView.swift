@@ -21,7 +21,6 @@ struct HomeView: View {
 
     var body: some View {
         ZStack {
-            Backdrop(bannerURL: library.focused?.meta?.bannerURL)
             if library.games.isEmpty {
                 EmptyShelf(sheet: $sheet)
             } else {
@@ -29,6 +28,8 @@ struct HomeView: View {
             }
             toastView
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { Backdrop(bannerURL: library.focused?.meta?.bannerURL) }
         .sheet(item: $sheet) { s in
             Group {
                 switch s {

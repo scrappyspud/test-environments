@@ -90,21 +90,23 @@ struct RemoteImage: View {
     var contentMode: ContentMode = .fill
     @State private var image: UIImage?
 
+    // The image is drawn in an overlay of an empty view, so a wide picture filling its space
+    // can never make the view (and the screen around it) larger than what it was given.
     var body: some View {
-        ZStack {
-            if let image {
-                Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
-                    .transition(.opacity)
-            } else {
-                Color.clear
+        Color.clear
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
+                        .transition(.opacity)
+                }
             }
-        }
-        .task(id: url) {
+            .clipped()
+            .task(id: url) {
             guard let s = url, let u = URL(string: s) else { image = nil; return }
             if let c = ImageCache.cached(u) { image = c; return }
             let loaded = await ImageCache.load(u)
             withAnimation(.easeOut(duration: 0.25)) { image = loaded }
-        }
+            }
     }
 }
 
@@ -120,7 +122,7 @@ struct GameArt: View {
             if let url = game.meta?.iconURL {
                 RemoteImage(url: url)
             } else if game.isShared, let icon = LCBridge.icon(for: game.id) {
-                Image(uiImage: icon).resizable().scaledToFill()
+                Color.clear.overlay { Image(uiImage: icon).resizable().scaledToFill() }.clipped()
             }
         }
     }
@@ -142,6 +144,8 @@ struct Backdrop: View {
             }
             LinearGradient(colors: [Theme.top.opacity(0.25), Theme.bottom.opacity(0.85)], startPoint: .top, endPoint: .bottom)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.5), value: bannerURL)
     }
