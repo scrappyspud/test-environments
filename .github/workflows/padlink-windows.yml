@@ -33,6 +33,8 @@ jobs:
     env:
       ENGINE_COMMIT: ${{ inputs.engine_commit || 'adc5c5a0bd80831ce495434bb16aee2cd4175fb8' }}
     steps:
+      - uses: actions/checkout@v4
+
       - name: Fetch the engine source
         shell: pwsh
         run: |
@@ -44,6 +46,9 @@ jobs:
           $bad = Select-String -Path "$env:RUNNER_TEMP/apollo/src/crypto.cpp" -Pattern "case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"
           if ($bad) { Write-Error "This engine commit is missing the CVE-2026-32253 fix"; exit 1 }
           "CVE-2026-32253 fix present"
+          # Small compatibility fix for the OpenSSL 4 that MSYS2 now ships
+          git -C "$env:RUNNER_TEMP/apollo" apply "$env:GITHUB_WORKSPACE/padlink/windows/engine-openssl4.patch"
+          if ($LASTEXITCODE -ne 0) { Write-Error "engine patch did not apply"; exit 1 }
 
       - uses: msys2/setup-msys2@v2
         with:
