@@ -62,7 +62,7 @@ internal static class Setup
         if (!File.Exists(installer)) throw new FileNotFoundException("Bundled engine installer is missing", installer);
         Log("Installing engine (silent)...");
         using var p = Process.Start(new ProcessStartInfo(installer, "/S") { UseShellExecute = false })!;
-        if (!p.WaitForExit(15 * 60 * 1000)) throw new TimeoutException("Engine installer took too long");
+        if (!p.WaitForExit(15 * 60 * 1000)) throw new System.TimeoutException("Engine installer took too long");
         Log("Installer exit code " + p.ExitCode);
         // The service can take a moment to register
         for (int i = 0; i < 30 && Paths.EngineRoot() == null; i++) Thread.Sleep(1000);
@@ -141,7 +141,7 @@ internal static class Setup
         using var p = Process.Start(psi)!;
         p.StandardOutput.ReadToEnd();
         p.StandardError.ReadToEnd();
-        if (!p.WaitForExit(60_000)) throw new TimeoutException("Setting the engine login took too long");
+        if (!p.WaitForExit(60_000)) throw new System.TimeoutException("Setting the engine login took too long");
         Log("Engine login set (exit code " + p.ExitCode + ")");
     }
 
