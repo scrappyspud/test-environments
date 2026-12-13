@@ -1,7 +1,9 @@
 name: build-b
 
-# Packs a Switch 1 game you own (base + update from your Google Drive, plus your own prod.keys)
+# Packs a game you own (base + update from your Google Drive, plus your own prod.keys)
 # into an unsigned IPA with the upstream packer. Everything uploaded is encrypted.
+# The files can be NSP/XCI/NSZ/XCZ, or a dump (folders): a .zip/.rar/.7z holding base/exefs + base/romfs and/or
+# updates/<version>/exefs + romfs. A dump can be one archive in the BASE link (the UPDATE link is then optional).
 #
 # Secrets (Settings -> Secrets and variables -> Actions):
 #   B_BASE_URL          Google Drive share link of the base game file (.nsp/.xci/.nsz/.xcz, or a .zip/.rar/.7z holding it)
@@ -62,6 +64,12 @@ on:
         type: choice
         options: ["off", "metalfx", "lsfg", "metalfx-predict"]
         default: "off"
+      shaders:
+        description: "full = every shader (hours for a big game); selected = only those the game's playtests used (fast; areas they don't cover draw incomplete)"
+        required: false
+        type: choice
+        options: [full, selected]
+        default: full
       allow_other_metal:
         description: "Allow a Metal compiler other than Xcode 27.2 if the runner lacks it (shaders may render wrong)"
         required: true
@@ -147,6 +155,10 @@ jobs:
       - name: Frame generation (forward prediction)
         if: ${{ inputs.fg == 'metalfx-predict' }}
         run: python3 self/.github/tools/mfx/predict.py "$RUNNER_TEMP/nx"   # DM_FRAMEGEN_PREDICT=1 in env.txt; off, the frames are MetalFX's as with metalfx
+
+      - name: Selected shaders for the iPad
+        if: ${{ inputs.shaders == 'selected' }}
+        run: python3 self/.github/tools/seen_ios.py "$RUNNER_TEMP/nx"
 
       - name: Heat-adaptive render scale
         if: ${{ inputs.heat_scale }}
@@ -234,10 +246,10 @@ jobs:
         run: |
           set -euo pipefail
           [ -z "${GDRIVE_SA:-}" ] || python3 -m pip install --break-system-packages -q google-auth requests >/dev/null 2>&1
-          [ -n "${BASE_URL:-}" ] && [ -n "${UPDATE_URL:-}" ] || { echo "::error::Add the base and update link secrets for game slot ${{ inputs.slot || '1' }}"; exit 1; }
+          [ -n "${BASE_URL:-}" ] || { echo "::error::Add the base link secret for game slot ${{ inputs.slot || '1' }}"; exit 1; }
           G="$RUNNER_TEMP/work/game"; D="$RUNNER_TEMP/work/dl"; mkdir -p "$G" "$D"
           n=0
-          for U in "$BASE_URL" "$UPDATE_URL" ${DLC_URL:+"$DLC_URL"}; do
+          for U in "$BASE_URL" ${UPDATE_URL:+"$UPDATE_URL"} ${DLC_URL:+"$DLC_URL"}; do
             n=$((n+1)); mkdir -p "$D/$n"
             if [ -n "${GDRIVE_SA:-}" ]; then python3 self/.github/tools/gd.py "$U" "$D/$n" 2>&1 | sed -E 's/[A-Za-z0-9_-]{20,}/<id>/g' | tail -n 3 || true; fi
             [ -n "$(ls -A "$D/$n")" ] || gdown --retries 3 "$U" -O "$D/$n/" >"$RUNNER_TEMP/dl.txt" 2>&1 || true
@@ -251,9 +263,14 @@ jobs:
                  find "$D/$n/x" -type f \( -iname '*.nsp' -o -iname '*.xci' -o -iname '*.nsz' -o -iname '*.xcz' \) -exec mv {} "$G/" \; ;;
             esac
           done
+          if [ "$(ls "$G" | wc -l)" -ge 2 ]; then
+            echo "game files:"; ls -lh "$G" | awk 'NR>1{print $5, "file"}'
+          else   # no pair of packages: a dump (folders) instead?
+            P="$RUNNER_TEMP/work/dump"
+            python3 self/.github/tools/dump.py "$P" "$D" || { echo "::error::Expected 2 game files (base + update) or a dump with exefs/main.npdm"; exit 1; }
+            G="$P"; du -sh "$G" | awk '{print $1, "dump"}'
+          fi
           rm -rf "$D"
-          echo "game files:"; ls -lh "$G" | awk 'NR>1{print $5, "file"}'
-          [ "$(ls "$G" | wc -l)" -ge 2 ] || { echo "::error::Expected 2 game files (base + update)"; exit 1; }
           echo "GAME_DIR=$G" >> "$GITHUB_ENV"
           df -h / | tail -1
 
@@ -273,10 +290,12 @@ jobs:
           ROMFS_MODE: ${{ inputs.romfs_mode }}
           GPU: ${{ inputs.gpu }}
           ALLOW_OTHER: ${{ inputs.allow_other_metal }}
+          SHADERS: ${{ inputs.shaders }}
         run: |
           set +e
           EXTRA=""
-          case "$XCODE_VER" in 27.2*) ;; *) [ "$ALLOW_OTHER" = "true" ] && EXTRA="--allow-other-metal" && echo "::warning::Xcode $XCODE_VER, not 27.2: building with --allow-other-metal";; esac
+          [ "$SHADERS" = "selected" ] && EXTRA="--seen-shaders"
+          case "$XCODE_VER" in 27.2*) ;; *) [ "$ALLOW_OTHER" = "true" ] && EXTRA="$EXTRA --allow-other-metal" && echo "::warning::Xcode $XCODE_VER, not 27.2: building with --allow-other-metal";; esac
           run() { python3 scripts/build_ipa_from_nsp.py "$GAME_DIR" -k "$KEYS" --romfs "$ROMFS_MODE" \
                     -o "$RUNNER_TEMP/out/game.ipa" --progress lines $EXTRA "$@" >> "$RUNNER_TEMP/build.log" 2>&1; }
           mkdir -p "$RUNNER_TEMP/out"
@@ -312,8 +331,15 @@ jobs:
           R="$(find "${GAME_DIR:-/nonexistent}" -path '*/extract/*' -name 'RomFS.img' -print -quit 2>/dev/null)"
           if [ "${{ inputs.romfs_mode }}" = "separate" ] && [ -n "$R" ]; then
             echo "game image: $(du -h "$R" | cut -f1)"
+            # the build's romfs.id goes beside the image: keep both in one folder on the Game Drive, and Den
+            # matches the file to its game by it (the file is never printed: it names the game)
+            T="$RUNNER_TEMP/rid"; mkdir -p "$T"; F=""
+            for ipa in "$RUNNER_TEMP"/out/*.ipa; do
+              unzip -p "$ipa" 'Payload/*.app/romfs.id' > "$T/romfs.id" 2>/dev/null && [ -s "$T/romfs.id" ] && { F="$T/romfs.id"; break; }
+            done
+            [ -n "$F" ] && echo "game drive ID file: included" || echo "game drive ID file: not in this build"
             # stored, not compressed (the image is already packed); 1.9 GB volumes for easier downloads
-            7zz a -p"$PW" -mhe=on -mx=0 -v1900m "$RUNNER_TEMP/data.7z" "$R" >/dev/null
+            7zz a -p"$PW" -mhe=on -mx=0 -v1900m "$RUNNER_TEMP/data.7z" "$R" ${F:+"$F"} >/dev/null
             ls -lh "$RUNNER_TEMP"/data.7z.*
           fi
           rm -rf "$RUNNER_TEMP/keys"
@@ -340,4 +366,4 @@ jobs:
 
       - name: Clean up
         if: always()
-        run: rm -rf "$RUNNER_TEMP/work" "$RUNNER_TEMP/stage" "$RUNNER_TEMP/keys" "$RUNNER_TEMP"/*.7z*
+        run: rm -rf "$RUNNER_TEMP/work" "$RUNNER_TEMP/stage" "$RUNNER_TEMP/keys" "$RUNNER_TEMP/rid" "$RUNNER_TEMP"/*.7z*
