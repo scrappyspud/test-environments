@@ -52,6 +52,26 @@ final class CloudSaves: ObservableObject {
         return url
     }
 
+    /// Den's settings backup sits in the same folder, next to nxnative's per-game folders.
+    func writeBackup(_ data: Data) {
+        guard let root = resolve() else { return }
+        let scoped = root.startAccessingSecurityScopedResource()
+        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+        try? data.write(to: root.appendingPathComponent(SettingsVault.fileName), options: .atomic)
+    }
+
+    func readBackup() -> Data? {
+        guard let root = resolve() else { return nil }
+        let scoped = root.startAccessingSecurityScopedResource()
+        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+        let f = root.appendingPathComponent(SettingsVault.fileName)
+        if !FileManager.default.fileExists(atPath: f.path) {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: f)
+            return nil
+        }
+        return try? Data(contentsOf: f)
+    }
+
     /// nil when there's no folder, no title ID or no cloud save yet for this game.
     func info(titleID: String?) -> CloudSaveInfo? {
         guard let tid = titleID?.uppercased(), let root = resolve() else { return nil }

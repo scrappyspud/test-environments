@@ -87,24 +87,24 @@ struct DetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Theme.ink, lineWidth: 3))
                 .shadow(radius: 12, y: 6)
-                .saturation(drive.readiness(for: g).blocks ? 0.2 : 1)
+                .saturation(playLock(g, drive) != nil ? 0.2 : 1)
                 .onTapGesture { if library.launch(g) { dismiss() } }   // tapping the art plays too (launch() refuses when locked)
             VStack(alignment: .leading, spacing: 8) {
                 Text(g.displayName).font(Theme.rounded(32, .bold)).foregroundStyle(Theme.ink).lineLimit(2)
                 Text(subtitle(g)).font(Theme.rounded(16, .medium)).foregroundStyle(Theme.inkSoft)
-                let r = drive.readiness(for: g)
+                let lock = playLock(g, drive)
                 Button { if library.launch(g) { dismiss() } } label: {
                     HStack(spacing: 8) {
-                        if r.blocks { Image(systemName: "lock.fill") }
+                        if lock != nil { Image(systemName: "lock.fill") }
                         else if controller.connected { ButtonGlyph(letter: "A", dark: true) } else { Image(systemName: "play.fill") }
-                        Text(r.blocks ? r.label : "Play")
+                        Text(lock ?? "Play")
                     }
-                        .font(Theme.rounded(18, .bold)).foregroundStyle(r.blocks ? Theme.inkSoft : Theme.accentInk)
+                        .font(Theme.rounded(18, .bold)).foregroundStyle(lock != nil ? Theme.inkSoft : Theme.accentInk)
                         .padding(.horizontal, 24).padding(.vertical, 10)
-                        .background(r.blocks ? Color.white.opacity(0.10) : Theme.accent, in: Capsule())
+                        .background(lock != nil ? Color.white.opacity(0.10) : Theme.accent, in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(r.blocks)
+                .disabled(lock != nil)
                 .padRing(ring("play"))
                 .id("play")
             }

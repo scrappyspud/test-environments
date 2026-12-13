@@ -284,7 +284,9 @@ struct Hero: View {
                     Pill(icon: "rosette", text: m)
                 }
                 let r = drive.readiness(for: game)
-                if r != .notRequired {
+                if GameConfig.notInstalled(game) {
+                    Pill(icon: "exclamationmark.triangle.fill", text: GameConfig.notInstalledText)
+                } else if r != .notRequired {
                     Pill(icon: r.icon, text: r.label)
                 }
                 if library.fetchingIDs.contains(game.id) {
@@ -311,7 +313,7 @@ struct Shelf: View {
                 HStack(spacing: tile * 0.14) {
                     ForEach(library.games) { g in
                         ShelfTile(game: g, size: tile, focused: g.id == library.focused?.id,
-                                  blocked: drive.readiness(for: g).blocks)
+                                  blocked: playLock(g, drive) != nil)
                             .id(g.id)
                             .onTapGesture {
                                 if g.id == library.focused?.id {
@@ -454,15 +456,15 @@ struct ActionRow: View {
     var pad: Int? = nil
 
     var body: some View {
-        let ready = library.focused.map { drive.readiness(for: $0) }
-        let locked = ready?.blocks ?? false
+        let lockText = library.focused.flatMap { playLock($0, drive) }
+        let locked = lockText != nil
         HStack(spacing: 12) {
             Button {
                 if let g = library.focused { library.launch(g) }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: locked ? "lock.fill" : "play.fill")
-                    Text(locked ? (ready?.label ?? "Locked") : "Play")
+                    Text(lockText ?? "Play")
                 }
                 .font(Theme.rounded(locked ? 17 : 20, .bold))
                 .foregroundStyle(locked ? Theme.inkSoft : Theme.accentInk)

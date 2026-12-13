@@ -54,7 +54,7 @@ struct SettingsView: View {
                             .padRow("forgetCloud", pad, controller)
                     }
                 } header: { Text("Cloud saves") } footer: {
-                    Text("nxnative syncs saves itself: turn it on once in each game's Cloud saves row (on nxnative's settings screen) and pick an iCloud Drive folder. Pick the same folder here, and each game's page shows when its save was last sent. Den only reads it.")
+                    Text("nxnative syncs saves itself: turn it on once in each game's Cloud saves row (on nxnative's settings screen) and pick an iCloud Drive folder. Pick the same folder here, and each game's page shows when its save was last sent. Den also keeps a copy of every game's settings there (Den game settings.json), so they come back after a reinstall, even of Den itself.")
                 }
 
                 Section {

@@ -247,12 +247,25 @@ final class Library: ObservableObject {
         return apps
     }
 
+    /// Backs up each game's settings and puts them back into a freshly installed game.
+    func restoreSettings() {
+        let names = SettingsVault.sync(games)
+        if !names.isEmpty {
+            lastMessage = "Settings put back for \(names.joined(separator: ", "))."
+        }
+    }
+
     // MARK: launching and play tracking
 
     /// Starts the game in LiveContainer, unless its Game Drive file isn't ready. Returns whether it launched.
     @discardableResult
     func launch(_ game: Game) -> Bool {
         focusedID = game.id
+        if GameConfig.notInstalled(game) {
+            UISound.back.play()
+            lastMessage = "\(game.displayName) isn't installed in LiveContainer right now. Install it again and its settings come back by themselves."
+            return false
+        }
         if let reason = GameDrive.current?.blockReason(for: game) {
             UISound.back.play()
             lastMessage = reason

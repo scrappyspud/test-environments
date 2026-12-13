@@ -49,12 +49,13 @@ private struct NXSettingsFile: Decodable { let settings: [NXSetting] }
 /// Den's part of a game's Documents/env.txt. nxnative reads that file at start: DM_LAUNCHER=0 skips
 /// its settings screen, and any setting written there wins over the choice saved in the game
 /// (and shows as fixed in nxnative's own screen). Den only touches the lines between its markers.
-struct DenGameConfig: Equatable {
+struct DenGameConfig: Equatable, Codable {
     var skipScreen = false
     var values: [String: String] = [:]
     var isEmpty: Bool { !skipScreen && values.isEmpty }
 }
 
+@MainActor
 enum GameConfig {
     static let begin = "# Den: begin. These lines are set from Den; change them there."
     static let end = "# Den: end"
@@ -67,6 +68,21 @@ enum GameConfig {
     }
 
     static func isReachable(_ game: Game) -> Bool { dataFolder(game) != nil }
+
+    static let notInstalledText = "Not installed in LiveContainer"
+
+    /// A game Den has seen as a shared app whose bundle is gone now (deleted from LiveContainer).
+    /// Games that were never shared can't be checked, so they never count as missing.
+    static func notInstalled(_ game: Game) -> Bool {
+        guard game.isShared, let apps = LCBridge.sharedAppsFolder,
+              FileManager.default.fileExists(atPath: apps.path) else { return false }
+        return appFolder(game) == nil
+    }
+
+    /// The game's own UserDefaults inside LiveContainer, where nxnative keeps the choices made on its screen.
+    static func prefsURL(_ game: Game) -> URL? {
+        dataFolder(game)?.appendingPathComponent("Library/Preferences/\(game.bundleID).plist")
+    }
 
     /// The game's data folder: LiveContainer/Data/Application/<LCDataUUID> in the shared app group.
     static func dataFolder(_ game: Game) -> URL? {
@@ -123,6 +139,7 @@ enum GameConfig {
             lines.append(end)
         }
         lines += others
+        SettingsVault.record(game, config: c)
         do {
             if lines.isEmpty {
                 if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
@@ -134,5 +151,100 @@ enum GameConfig {
         } catch {
             return "Couldn't save the game's settings: \(error.localizedDescription)"
         }
+    }
+}
+
+
+/// Why Play is locked for a game right now, or nil when it can start.
+@MainActor
+func playLock(_ g: Game, _ drive: GameDrive) -> String? {
+    if GameConfig.notInstalled(g) { return GameConfig.notInstalledText }
+    let r = drive.readiness(for: g)
+    return r.blocks ? r.label : nil
+}
+
+/// Den's copy of every game's settings: what was set in Den, plus the choices made on nxnative's
+/// own screen. It lives in Den's Documents and, when a cloud saves folder is picked, also in
+/// that folder, so a reinstalled game (or a reinstalled Den) gets everything back.
+struct StoredGameSettings: Codable, Equatable {
+    var den = DenGameConfig()
+    var nxChoices: [String: String] = [:]
+    var updated = Date()
+}
+
+@MainActor
+enum SettingsVault {
+    static let fileName = "Den game settings.json"
+    private static var url: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("den-game-settings.json")
+    }
+
+    static func load() -> [String: StoredGameSettings] {
+        guard let d = try? Data(contentsOf: url) else { return [:] }
+        return (try? decoder.decode([String: StoredGameSettings].self, from: d)) ?? [:]
+    }
+
+    private static func save(_ all: [String: StoredGameSettings]) {
+        guard let d = try? encoder.encode(all) else { return }
+        try? d.write(to: url, options: .atomic)
+        CloudSaves.shared.writeBackup(d)
+    }
+
+    private static var encoder: JSONEncoder {
+        let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; e.dateEncodingStrategy = .iso8601; return e
+    }
+    private static var decoder: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
+
+    static func record(_ game: Game, config: DenGameConfig) {
+        var all = load()
+        var s = all[game.id] ?? StoredGameSettings()
+        guard s.den != config else { return }
+        s.den = config; s.updated = Date()
+        all[game.id] = s
+        save(all)
+    }
+
+    /// The nxnative choices saved in the game ("launcher.<VAR>" keys).
+    private static func nxChoices(_ game: Game) -> [String: String]? {
+        guard let u = GameConfig.prefsURL(game),
+              let dict = NSDictionary(contentsOf: u) as? [String: Any] else { return nil }
+        var out: [String: String] = [:]
+        for (k, v) in dict where k.hasPrefix("launcher.DM_") { if let s = v as? String { out[String(k.dropFirst(9))] = s } }
+        return out
+    }
+
+    /// Runs when Den comes to the front: merges the cloud copy, backs up what changed in each
+    /// installed game, and puts settings back into a game that lost them (a fresh install).
+    /// Returns the names of games whose settings were put back.
+    static func sync(_ games: [Game]) -> [String] {
+        var all = load()
+        var changed = false
+        if let d = CloudSaves.shared.readBackup(),
+           let remote = try? decoder.decode([String: StoredGameSettings].self, from: d) {
+            for (k, r) in remote where (all[k]?.updated ?? .distantPast) < r.updated { all[k] = r; changed = true }
+        }
+        var restored: [String] = []
+        for g in games where GameConfig.isReachable(g) {
+            var s = all[g.id] ?? StoredGameSettings()
+            // Den's own settings: written back when the game's env.txt no longer has them.
+            let onDisk = GameConfig.read(g)
+            var putBack = false
+            if onDisk.isEmpty && !s.den.isEmpty {
+                _ = GameConfig.write(s.den, for: g)
+                putBack = true
+            }
+            // nxnative's choices: copied while the game has them; put back only into a game with no saved preferences at all.
+            if let now = nxChoices(g) {
+                if now != s.nxChoices { s.nxChoices = now; s.updated = Date(); all[g.id] = s; changed = true }
+            } else if !s.nxChoices.isEmpty, let u = GameConfig.prefsURL(g) {
+                var dict: [String: Any] = [:]
+                for (k, v) in s.nxChoices { dict["launcher." + k] = v }
+                try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if (dict as NSDictionary).write(to: u, atomically: true) { putBack = true }
+            }
+            if putBack { restored.append(g.displayName) }
+        }
+        if changed { save(all) }
+        return restored
     }
 }

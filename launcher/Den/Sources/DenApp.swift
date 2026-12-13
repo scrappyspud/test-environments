@@ -20,6 +20,7 @@ struct DenApp: App {
                     // A cold start after a launch means the game ended while Den was closed.
                     library.closePendingSession()
                     _ = library.syncShared(autoAddGames: true)
+                    library.restoreSettings()
                     Task { await library.fetchAllMissing() }
                 }
         }
@@ -32,6 +33,7 @@ struct DenApp: App {
                     wasInBackground = false
                     library.closePendingSession()
                     _ = library.syncShared(autoAddGames: true)
+                    library.restoreSettings()
                 }
                 drive.refresh()
             default:
