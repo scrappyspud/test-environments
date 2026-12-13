@@ -3,6 +3,9 @@ import Charts
 
 enum DenSheet: Identifiable, Equatable {
     case details(String), stats, settings, add
+    var isCover: Bool {
+        switch self { case .details, .stats: return true; default: return false }
+    }
     var id: String {
         switch self {
         case .details(let g): return "details-\(g)"
@@ -30,13 +33,24 @@ struct HomeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { Backdrop(bannerURL: library.focused?.meta?.bannerURL) }
-        .sheet(item: $sheet) { s in
+        // Details and stats cover the whole screen, console style; settings and adding stay as sheets.
+        .fullScreenCover(item: coverBinding) { s in
             Group {
                 switch s {
                 case .details(let id): DetailView(gameID: id, sheet: $sheet)
-                case .stats: StatsView()
-                case .settings: SettingsView()
+                default: StatsView()
+                }
+            }
+            .environmentObject(library)
+            .environmentObject(controller)
+            .preferredColorScheme(.dark)
+            .tint(Theme.accent)
+        }
+        .sheet(item: sheetBinding) { s in
+            Group {
+                switch s {
                 case .add: AddGameView()
+                default: SettingsView()
                 }
             }
             .environmentObject(library)
@@ -54,6 +68,22 @@ struct HomeView: View {
                 withAnimation(.easeOut) { if toast == msg { toast = nil } }
             }
         }
+    }
+
+    private var coverBinding: Binding<DenSheet?> {
+        Binding(get: {
+            switch sheet { case .details, .stats: return sheet; default: return nil }
+        }, set: { new in
+            if new == nil, sheet?.isCover == true { sheet = nil } else if let new { sheet = new }
+        })
+    }
+
+    private var sheetBinding: Binding<DenSheet?> {
+        Binding(get: {
+            switch sheet { case .settings, .add: return sheet; default: return nil }
+        }, set: { new in
+            if new == nil, sheet?.isCover == false { sheet = nil } else if let new { sheet = new }
+        })
     }
 
     private var content: some View {
