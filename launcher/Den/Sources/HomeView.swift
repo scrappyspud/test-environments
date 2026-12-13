@@ -143,6 +143,7 @@ struct TopBar: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var controller: ControllerInput
     @Binding var sheet: DenSheet?
+    @AppStorage("den.playerName") private var playerName = ""   // redraws the greeting when it changes
 
     var body: some View {
         HStack(spacing: 14) {
@@ -171,10 +172,10 @@ struct TopBar: View {
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: Date())
         switch h {
-        case 5..<12: return "Good morning, Sir"
-        case 12..<17: return "Good afternoon, Sir"
-        case 17..<22: return "Good evening, Sir"
-        default: return "Late one tonight, Sir"
+        case 5..<12: return Stats.addressed("Good morning")
+        case 12..<17: return Stats.addressed("Good afternoon")
+        case 17..<22: return Stats.addressed("Good evening")
+        default: return Stats.addressed("Late one tonight")
         }
     }
 }
@@ -250,6 +251,7 @@ struct Shelf: View {
     @EnvironmentObject var library: Library
     var tile: CGFloat
     @Binding var sheet: DenSheet?
+    private var inset: CGFloat { tile * 0.22 }   // the focused tile grows 10% and casts a glow
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -275,15 +277,17 @@ struct Shelf: View {
                     }
                     AddTile(size: tile) { sheet = .add }
                 }
-                .padding(.vertical, tile * 0.12)
-                .padding(.horizontal, 6)
+                .padding(.vertical, inset)
+                .padding(.horizontal, inset)
             }
+            .scrollClipDisabled()
+            .padding(.horizontal, -inset)
             .onChange(of: library.focusedID) { _, id in
                 guard let id else { return }
                 withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             }
         }
-        .frame(height: tile * 1.3)
+        .frame(height: tile + inset * 2)
     }
 }
 
@@ -455,7 +459,7 @@ struct EmptyShelf: View {
             Image(systemName: "square.stack.3d.up")
                 .font(.system(size: 54, weight: .semibold))
                 .foregroundStyle(Theme.accent)
-            Text("Your shelf is empty, Sir")
+            Text("Your shelf is empty")
                 .font(Theme.rounded(32, .bold)).foregroundStyle(Theme.ink)
             Text("Add a game from LiveContainer and Den will fetch its art and details, then keep track of your playtime.")
                 .font(Theme.rounded(17)).foregroundStyle(Theme.inkSoft)

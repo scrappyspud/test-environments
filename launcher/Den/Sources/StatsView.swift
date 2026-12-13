@@ -18,7 +18,7 @@ struct StatsView: View {
         ZStack(alignment: .topTrailing) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text("Your stats, Sir")
+                    Text(playerTitle)
                         .font(Theme.rounded(34, .bold)).foregroundStyle(Theme.ink)
                         .padding(.top, 30)
 
@@ -91,6 +91,11 @@ struct StatsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { Backdrop(bannerURL: ranked.first?.game.meta?.bannerURL) }
     }
+}
+
+private var playerTitle: String {
+    if let n = Stats.playerName { return "\(n)'s stats" }
+    return "Your stats"
 }
 
 struct RankItem: Identifiable {

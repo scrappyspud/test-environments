@@ -8,6 +8,18 @@ struct DayTotal: Identifiable, Hashable {
 }
 
 enum Stats {
+    /// The name set in Settings, or nil when none is set.
+    static var playerName: String? {
+        let n = (UserDefaults.standard.string(forKey: "den.playerName") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return n.isEmpty ? nil : n
+    }
+
+    /// "Hello" or "Hello, <name>".
+    static func addressed(_ phrase: String) -> String {
+        if let n = playerName { return "\(phrase), \(n)" }
+        return phrase
+    }
+
     static func durationText(_ t: TimeInterval) -> String {
         let mins = Int((t / 60).rounded())
         if mins < 1 { return "under a minute" }
@@ -100,7 +112,7 @@ enum Stats {
         if hours < 2 { return "About \(Int((t / 60 / 22).rounded())) sitcom episodes' worth." }
         if hours < 24 { return "That's roughly \(String(format: "%.1f", hours / 2)) films back to back." }
         if hours < 24 * 7 { return "Enough to fly London to Sydney \(String(format: "%.1f", hours / 22)) times." }
-        return "That's \(String(format: "%.1f", hours / 24)) whole days. Legendary, Sir."
+        return "That's \(String(format: "%.1f", hours / 24)) whole days. Legendary."
     }
 
     static func milestone(for t: TimeInterval) -> String? {

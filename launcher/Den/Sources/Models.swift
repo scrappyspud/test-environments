@@ -242,7 +242,7 @@ final class Library: ObservableObject {
         save()
         let mins = Int(end.timeIntervalSince(p.start) / 60)
         if let g = games.first(where: { $0.id == p.gameID }) {
-            lastMessage = "Welcome back, Sir. That was \(Stats.durationText(TimeInterval(mins * 60))) of \(g.displayName)."
+            lastMessage = "\(Stats.addressed("Welcome back")). That was \(Stats.durationText(TimeInterval(mins * 60))) of \(g.displayName)."
         }
     }
 

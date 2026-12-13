@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("den.lcScheme") private var lcScheme = "livecontainer"
     @AppStorage("den.region") private var region = "GB"
+    @AppStorage("den.playerName") private var playerName = ""
     @State private var listStatus = ""
     @State private var busy = false
     @State private var groupStatus = LCBridge.statusText
@@ -13,6 +14,13 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    TextField("Your name (optional)", text: $playerName)
+                        .textInputAutocapitalization(.words)
+                } header: { Text("You") } footer: {
+                    Text("Used in the greeting and on your stats. Leave it empty for a plain greeting.")
+                }
+
                 Section {
                     LabeledContent("Status", value: groupStatus)
                     Picker("Open games with", selection: $lcScheme) {
