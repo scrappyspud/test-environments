@@ -56,10 +56,6 @@ jobs:
         run: |
           set -euo pipefail
           APP=build/Release-iphoneos/Den.app
-          # inside out: the widget extension first, then the app around it
-          WX="$APP/PlugIns/DenWidget.appex"
-          test -d "$WX" || { echo "::error::widget extension missing from the app"; exit 1; }
-          ldid -SDenWidget/DenWidget.entitlements "$WX/DenWidget"
           ldid -SDen/Den.entitlements "$APP/Den"
           ldid -e "$APP/Den"
           rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/

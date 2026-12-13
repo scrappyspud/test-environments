@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Things that need Sir: Den gathers them here, shows a count on the bell and on the widget, and
+/// Things that need attention: Den gathers them here, shows a count on the bell, and
 /// each one can be opened or put away with "Got it" (it comes back only if the problem changes).
 struct AttentionItem: Identifiable, Hashable {
     var id: String            // includes the state, so a new problem shows again after "Got it"

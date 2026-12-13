@@ -6,18 +6,14 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.0"
-    CURRENT_PROJECT_VERSION: "14"
+    MARKETING_VERSION: "0.3.1"
+    CURRENT_PROJECT_VERSION: "15"
 targets:
   Den:
     type: application
     platform: iOS
     sources:
       - path: Den
-      - path: Shared
-    dependencies:
-      - target: DenWidget
-        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.paji.den
@@ -29,19 +25,3 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_PREVIEWS: NO
-  DenWidget:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: DenWidget
-      - path: Shared
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.paji.den.widget
-        PRODUCT_NAME: DenWidget
-        INFOPLIST_FILE: DenWidget/Info.plist
-        CODE_SIGN_ENTITLEMENTS: DenWidget/DenWidget.entitlements
-        TARGETED_DEVICE_FAMILY: "1,2"
-        GENERATE_INFOPLIST_FILE: NO
-        SKIP_INSTALL: YES
-        APPLICATION_EXTENSION_API_ONLY: YES

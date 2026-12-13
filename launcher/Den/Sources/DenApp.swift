@@ -21,7 +21,7 @@ struct DenApp: App {
                     library.closePendingSession()
                     _ = library.syncShared(autoAddGames: true)
                     library.restoreSettings()
-                    Task { await library.fetchAllMissing(); updateWidget() }
+                    Task { await library.fetchAllMissing() }
                 }
                 .onOpenURL { url in openLink(url) }
         }
@@ -30,7 +30,6 @@ struct DenApp: App {
             case .background:
                 wasInBackground = true
                 drive.setActive(false)
-                updateWidget()
             case .active:
                 if wasInBackground {
                     wasInBackground = false
@@ -40,18 +39,13 @@ struct DenApp: App {
                 }
                 drive.setActive(true)
                 drive.refresh()
-                updateWidget()
             default:
                 break
             }
         }
     }
 
-    private func updateWidget() {
-        WidgetBridge.update(library, attention: Attention.items(library, drive).count)
-    }
-
-    /// den://play?id=<folder> plays a game (from the widget), den://game?id= shows it, den://open just opens Den.
+    /// den://play?id=<folder> plays a game (handy for Shortcuts), den://game?id= shows it, den://open just opens Den.
     private func openLink(_ url: URL) {
         guard url.scheme == "den" else { return }
         library.closePendingSession()
