@@ -102,6 +102,8 @@ internal static class Setup
             ["qsv_preset"] = "fast",
             // The settings web page is reachable only from this laptop
             ["origin_web_ui_allowed"] = "pc",
+            // Only PadLink's tray icon, not the engine's
+            ["system_tray"] = "disabled",
         };
 
         var lines = File.Exists(conf) ? File.ReadAllLines(conf).ToList() : new List<string>();

@@ -99,7 +99,6 @@ jobs:
           cmake -B build -G Ninja -S . \
             -DCMAKE_BUILD_TYPE=Release \
             -DSUNSHINE_ASSETS_DIR=assets \
-            -DSUNSHINE_ENABLE_TRAY=OFF \
             -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF
           set +e
           ninja -C build -k 0 > ninja.log 2>&1
