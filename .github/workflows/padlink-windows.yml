@@ -106,7 +106,7 @@ jobs:
           S=$?
           set -e
           grep -cE "^\[[0-9]+/[0-9]+\]" ninja.log || true
-          if [ $S -ne 0 ]; then echo '::error::engine compile failed'; grep -E ' error:|^FAILED' ninja.log | sort -u | head -60; exit 1; fi
+          if [ $S -ne 0 ]; then echo '::error::engine compile failed'; grep -E ' error:|^FAILED' ninja.log | sort -u | head -60; grep -E 'undefined reference|cannot find -l|multiple definition' ninja.log | sed -E 's/.*(undefined reference|cannot find|multiple definition)/\1/' | sort | uniq -c | sort -rn | head -40; exit 1; fi
           cd build
           cpack -G NSIS
           ls -la *.exe
