@@ -97,10 +97,34 @@ internal static class Setup
     {
         string installer = Paths.BundledInstaller;
         if (!File.Exists(installer)) throw new FileNotFoundException("Bundled engine installer is missing", installer);
-        Log("Installing engine (silent)...");
-        using var p = Process.Start(new ProcessStartInfo(installer, "/S") { UseShellExecute = false })!;
+
+        // An older Apollo (NSIS installer) uses the same folder and service name: remove it first
+        string? old = Paths.EngineRoot();
+        if (old != null && File.Exists(Path.Combine(old, "Uninstall.exe")))
+        {
+            Log("Removing older engine in " + old);
+            var un = new ProcessStartInfo(Path.Combine(old, "Uninstall.exe")) { UseShellExecute = false };
+            un.ArgumentList.Add("/S");
+            un.ArgumentList.Add("_?=" + old); // makes the uninstaller wait until it's done
+            using (var u = Process.Start(un)!)
+            {
+                if (!u.WaitForExit(10 * 60 * 1000)) throw new System.TimeoutException("Removing the old engine took too long");
+                Log("Old engine uninstall exit code " + u.ExitCode);
+            }
+            try { File.Delete(Path.Combine(old, "Uninstall.exe")); } catch { }
+            try { File.Delete(Path.Combine(old, "padlink-engine.sha256")); } catch { }
+        }
+
+        string msiLog = Path.Combine(Path.GetDirectoryName(Paths.SetupLog)!, "engine-install.log");
+        Log("Installing engine (silent MSI)... log: " + msiLog);
+        var psi = new ProcessStartInfo("msiexec.exe") { UseShellExecute = false };
+        foreach (var a in new[] { "/i", installer, "/qn", "/norestart", "/l*v", msiLog }) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
         if (!p.WaitForExit(15 * 60 * 1000)) throw new System.TimeoutException("Engine installer took too long");
         Log("Installer exit code " + p.ExitCode);
+        // 0 = done, 3010/1641 = done but Windows wants a restart
+        if (p.ExitCode != 0 && p.ExitCode != 3010 && p.ExitCode != 1641)
+            throw new InvalidOperationException("Engine installer failed with code " + p.ExitCode + ". See " + msiLog);
         // The service can take a moment to register
         for (int i = 0; i < 30 && Paths.EngineRoot() == null; i++) Thread.Sleep(1000);
     }

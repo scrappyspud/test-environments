@@ -123,7 +123,7 @@ internal sealed class TrayContext : ApplicationContext
             if (code == 2)
             {
                 creds.Save();
-                Ui.Show("Setup finished, but the display engine didn't start.\n\nPlease send me this file:\nC:\\Program Files\\Apollo\\config\\sunshine.log", icon: MessageBoxIcon.Warning);
+                Ui.Show("Setup finished, but the display engine didn't start.\n\nPlease send me these files:\nC:\\Program Files\\Apollo\\config\\sunshine.log\nand engine-install.log from the PadLink logs folder", icon: MessageBoxIcon.Warning);
                 return;
             }
             if (code != 0)

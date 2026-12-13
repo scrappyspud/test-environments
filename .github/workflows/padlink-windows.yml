@@ -1,10 +1,9 @@
 name: padlink-windows
 
-# Builds the PadLink tray app for Windows and the streaming engine (ClassicOldSong/Apollo, GPLv3)
-# from source, then bundles them. Download the zip, unzip it anywhere, run PadLink.exe.
-# The engine is built from source (tag v0.4.8 + padlink/windows/engine-*.patch) because its last
-# published installer (v0.4.6) predates the fix for CVE-2026-32253 (critical login bypass), and its
-# main branch doesn't currently compile.
+# Builds the PadLink tray app for Windows and bundles the streaming engine: the official
+# Vibepollo release MSI (github.com/Nonary/Vibepollo, GPLv3, an Apollo/Sunshine fork that
+# includes the CVE-2026-32253 fix). The MSI is downloaded from the GitHub release and its
+# SHA-256 is checked against the digest GitHub publishes for that asset.
 # No secrets are used.
 
 on:
@@ -15,8 +14,8 @@ on:
       - ".github/workflows/padlink-windows.yml"
   workflow_dispatch:
     inputs:
-      engine_commit:
-        description: "Engine (Apollo) tag or commit to build (blank = v0.4.8; the CVE-2026-32253 fix is applied on top)"
+      engine_tag:
+        description: "Vibepollo release tag (blank = latest stable release)"
         required: false
         type: string
         default: ""
@@ -26,135 +25,39 @@ permissions:
 
 jobs:
   engine:
-    runs-on: windows-2022
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: msys2 {0}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
-      ENGINE_COMMIT: ${{ inputs.engine_commit || 'v0.4.8' }}
+      GH_TOKEN: ${{ github.token }}
+      ENGINE_TAG: ${{ inputs.engine_tag || '' }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Fetch the engine source
-        shell: pwsh
-        run: |
-          git clone -q https://github.com/ClassicOldSong/Apollo.git "$env:RUNNER_TEMP/apollo"
-          git -C "$env:RUNNER_TEMP/apollo" checkout -q $env:ENGINE_COMMIT
-          git -C "$env:RUNNER_TEMP/apollo" submodule update --init --recursive -q
-          git -C "$env:RUNNER_TEMP/apollo" log -1 --format="engine commit %h (%cd) %s"
-          # Security fix for CVE-2026-32253 (upstream commit 9fc623d), unless this commit already has it
-          $A = "$env:RUNNER_TEMP/apollo"
-          if (Select-String -Path "$A/src/crypto.cpp" -Pattern "case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY") {
-            git -C $A apply "$env:GITHUB_WORKSPACE/padlink/windows/engine-cve-2026-32253.patch"
-            if ($LASTEXITCODE -ne 0) { Write-Error "security patch did not apply"; exit 1 }
-          }
-          if (Select-String -Path "$A/src/crypto.cpp" -Pattern "case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY") { Write-Error "CVE-2026-32253 fix missing"; exit 1 }
-          "CVE-2026-32253 fix present"
-          # Small compatibility fix for the OpenSSL 4 that MSYS2 now ships
-          git -C $A apply "$env:GITHUB_WORKSPACE/padlink/windows/engine-openssl4.patch"
-          if ($LASTEXITCODE -ne 0) { Write-Error "OpenSSL patch did not apply"; exit 1 }
-          git -C $A diff --stat
-
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: ucrt64
-          update: true
-          install: >-
-            git
-            mingw-w64-ucrt-x86_64-boost
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-cppwinrt
-            mingw-w64-ucrt-x86_64-curl-winssl
-            mingw-w64-ucrt-x86_64-MinHook
-            mingw-w64-ucrt-x86_64-miniupnpc
-            mingw-w64-ucrt-x86_64-nlohmann-json
-            mingw-w64-ucrt-x86_64-nsis
-            mingw-w64-ucrt-x86_64-onevpl
-            mingw-w64-ucrt-x86_64-openssl
-            mingw-w64-ucrt-x86_64-opus
-            mingw-w64-ucrt-x86_64-toolchain
-            mingw-w64-ucrt-x86_64-ninja
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "lts/*"
-
-      - name: Node path
-        shell: pwsh
-        run: |
-          $n = Split-Path -Parent (Get-Command node).Source
-          "NODEJS_PATH=$n" >> $env:GITHUB_ENV
-
-      - name: Build the engine
+      - name: Download the Vibepollo installer
         run: |
           set -euo pipefail
-          export PATH="$PATH:$(cygpath "$NODEJS_PATH")"
-          cd "$(cygpath "$RUNNER_TEMP")/apollo"
-          # Use MSYS2's own Boost: the engine's pinned Boost download no longer configures with current CMake
-          BV="$(pacman -Q mingw-w64-ucrt-x86_64-boost | awk '{print $2}' | cut -d- -f1)"
-          echo "system Boost $BV"
-          sed -i -E "s/set\(BOOST_VERSION \"[0-9.]+\"\)/set(BOOST_VERSION \"$BV\")/" cmake/dependencies/Boost_Sunshine.cmake
-          grep -n "set(BOOST_VERSION" cmake/dependencies/Boost_Sunshine.cmake
-          # Ship any DLLs the build links from MSYS2 (otherwise the engine can't start on a normal PC)
-          cat >> cmake/packaging/windows.cmake <<'CMK'
-
-          # PadLink: bundle runtime DLLs found by ldd
-          if(DEFINED PADLINK_DLL_DIR AND EXISTS "${PADLINK_DLL_DIR}")
-            file(GLOB PADLINK_DLLS "${PADLINK_DLL_DIR}/*.dll")
-            if(PADLINK_DLLS)
-              install(FILES ${PADLINK_DLLS} DESTINATION "." COMPONENT application)
-              install(FILES ${PADLINK_DLLS} DESTINATION "tools" COMPONENT application)
-            endif()
-          endif()
-          CMK
-          cmake -B build -G Ninja -S . \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DSUNSHINE_ASSETS_DIR=assets \
-            -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF
-          set +e
-          ninja -C build -k 0 > ninja.log 2>&1
-          S=$?
-          set -e
-          grep -cE "^\[[0-9]+/[0-9]+\]" ninja.log || true
-          if [ $S -ne 0 ]; then echo '::error::engine compile failed'; grep -E ' error:|^FAILED' ninja.log | sort -u | head -60; grep -E 'undefined reference|cannot find -l|multiple definition' ninja.log | sed -E 's/.*(undefined reference|cannot find|multiple definition)/\1/' | sort | uniq -c | sort -rn | head -40; exit 1; fi
-          # Find MSYS2 DLLs the programs need (read the import tables, recursively), copy them,
-          # and add them to the installer
-          mkdir -p padlink-dlls
-          collect() {
-            local dll f
-            for dll in $(objdump -p "$1" | awk '/DLL Name:/{print $3}'); do
-              f="$(find /ucrt64/bin -maxdepth 1 -iname "$dll" | head -1)"
-              [ -n "$f" ] || continue
-              case "${dll,,}" in zlib1.dll) continue ;; esac
-              if [ ! -f "padlink-dlls/$(basename "$f")" ]; then
-                cp "$f" padlink-dlls/
-                collect "$f"
-              fi
-            done
-          }
-          for b in build/sunshine.exe build/tools/*.exe; do collect "$b"; done
-          echo "bundled DLLs: $(ls padlink-dlls | wc -l)"; ls padlink-dlls
-          cmake -B build -DPADLINK_DLL_DIR="$(cygpath -m "$PWD/padlink-dlls")"
-          cd build
-          cpack -G NSIS
-          ls -la cpack_artifacts/*.exe
-
-      - name: Collect the installer
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem "$env:RUNNER_TEMP/apollo/build/cpack_artifacts" -Filter "Apollo*.exe" | Select-Object -First 1
-          if (-not $exe) { Write-Error "No installer produced"; exit 1 }
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/engine" | Out-Null
-          Copy-Item $exe.FullName "$env:RUNNER_TEMP/engine/ApolloSetup.exe"
-          if ($exe.Length -lt 8MB) { Write-Error "Engine installer looks too small ($($exe.Length) bytes)"; exit 1 }
-          "engine installer: $($exe.Name)  sha256 $((Get-FileHash "$env:RUNNER_TEMP/engine/ApolloSetup.exe" -Algorithm SHA256).Hash)"
+          if [ -n "$ENGINE_TAG" ]; then url="repos/Nonary/Vibepollo/releases/tags/$ENGINE_TAG"; else url="repos/Nonary/Vibepollo/releases/latest"; fi
+          gh api "$url" > rel.json
+          echo "release: $(jq -r .tag_name rel.json)  published $(jq -r .published_at rel.json)  prerelease=$(jq -r .prerelease rel.json)"
+          echo "assets:"; jq -r '.assets[] | "  \(.name)  \(.size)  \(.digest // "no-digest")"' rel.json
+          # The Windows MSI (not debug symbols, not portable zips)
+          name=$(jq -r '[.assets[] | select(.name|test("\\.msi$";"i")) | select(.name|test("debug|symbol|pdb";"i")|not)][0].name // empty' rel.json)
+          if [ -z "$name" ]; then echo "::error::No .msi asset in this release"; exit 1; fi
+          digest=$(jq -r --arg n "$name" '.assets[] | select(.name==$n) | .digest // empty' rel.json)
+          dl=$(jq -r --arg n "$name" '.assets[] | select(.name==$n) | .browser_download_url' rel.json)
+          mkdir -p engine
+          curl -fsSL --retry 4 -o engine/VibepolloSetup.msi "$dl"
+          got="sha256:$(sha256sum engine/VibepolloSetup.msi | cut -d' ' -f1)"
+          echo "picked: $name"; echo "sha256: $got"
+          if [ -n "$digest" ] && [ "$digest" != "$got" ]; then echo "::error::Checksum mismatch (expected $digest)"; exit 1; fi
+          [ -z "$digest" ] && echo "::warning::GitHub published no digest for this asset; checksum logged above"
+          size=$(stat -c %s engine/VibepolloSetup.msi)
+          if [ "$size" -lt 5000000 ]; then echo "::error::Installer is suspiciously small ($size bytes)"; exit 1; fi
+          jq -r .tag_name rel.json > engine/VERSION.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: engine-installer
-          path: ${{ runner.temp }}/engine/ApolloSetup.exe
-          retention-days: 3
+          path: engine/
+          retention-days: 1
 
   build:
     needs: engine
@@ -187,7 +90,7 @@ jobs:
           ===================
           1. Unzip this folder somewhere permanent (for example Documents\PadLink).
           2. Run PadLink.exe. It asks for permission once, installs the display engine
-             (engine\ApolloSetup.exe, built from github.com/ClassicOldSong/Apollo, GPLv3)
+             (engine\VibepolloSetup.msi, the official release from github.com/Nonary/Vibepollo, GPLv3)
              and sets it to use your Intel graphics.
           3. Double-click the PadLink tray icon and scan the code with PadLink on your iPad.
 

@@ -41,13 +41,16 @@ internal sealed class EngineApi : IDisposable
         }
     }
 
+    /// <summary>Uses PadLink's private engine login on every request (HTTP Basic, sent only to this laptop).</summary>
     public async Task LoginAsync(Creds creds)
     {
-        using var r = await _http.PostAsJsonAsync("/api/login", new { username = creds.User, password = creds.Password });
-        Log.Write("Engine login HTTP " + (int)r.StatusCode);
-        if (r.StatusCode == HttpStatusCode.Unauthorized)
+        string basic = Convert.ToBase64String(Encoding.UTF8.GetBytes(creds.User + ":" + creds.Password));
+        _http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", basic);
+        // Cheap authenticated call to confirm the login works before asking for a code
+        using var r = await _http.GetAsync("/api/config");
+        Log.Write("Engine login check HTTP " + (int)r.StatusCode);
+        if (r.StatusCode == HttpStatusCode.Unauthorized || r.StatusCode == HttpStatusCode.Forbidden)
             throw new InvalidOperationException("The engine rejected PadLink's login. Choose \"Repair setup\" from the tray menu.");
-        r.EnsureSuccessStatusCode();
     }
 
     /// <summary>Asks for a one-time pairing code (valid 3 minutes) and builds the QR link for the iPad.</summary>
