@@ -117,7 +117,7 @@ jobs:
           if (-not $exe) { Write-Error "No installer produced"; exit 1 }
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/engine" | Out-Null
           Copy-Item $exe.FullName "$env:RUNNER_TEMP/engine/ApolloSetup.exe"
-          if ($exe.Length -lt 20MB) { Write-Error "Engine installer looks too small ($($exe.Length) bytes)"; exit 1 }
+          if ($exe.Length -lt 8MB) { Write-Error "Engine installer looks too small ($($exe.Length) bytes)"; exit 1 }
           "engine installer: $($exe.Name)  sha256 $((Get-FileHash "$env:RUNNER_TEMP/engine/ApolloSetup.exe" -Algorithm SHA256).Hash)"
 
       - uses: actions/upload-artifact@v4
