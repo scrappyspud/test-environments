@@ -36,9 +36,13 @@ struct Pill: View {
             Image(systemName: icon).font(.system(size: 13, weight: .semibold))
             Text(text).font(Theme.rounded(15, .medium))
         }
-        .foregroundStyle(Theme.ink)
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(Color.white.opacity(0.12), in: Capsule())
+        .foregroundStyle(.white)
+        .padding(.horizontal, 13).padding(.vertical, 8)
+        // dark frosted backing so the text reads on bright banners too
+        .background(Color.black.opacity(0.5), in: Capsule())
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
     }
 }
 
