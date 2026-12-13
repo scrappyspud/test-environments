@@ -2,8 +2,9 @@ name: padlink-windows
 
 # Builds the PadLink tray app for Windows and the streaming engine (ClassicOldSong/Apollo, GPLv3)
 # from source, then bundles them. Download the zip, unzip it anywhere, run PadLink.exe.
-# The engine is built from source because its last published installer (v0.4.6) predates the fix
-# for CVE-2026-32253 (critical login bypass), which is only on its main branch.
+# The engine is built from source (tag v0.4.8 + padlink/windows/engine-*.patch) because its last
+# published installer (v0.4.6) predates the fix for CVE-2026-32253 (critical login bypass), and its
+# main branch doesn't currently compile.
 # No secrets are used.
 
 on:
@@ -15,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       engine_commit:
-        description: "Engine (Apollo) commit to build (blank = the tested one, includes the CVE-2026-32253 fix)"
+        description: "Engine (Apollo) tag or commit to build (blank = v0.4.8; the CVE-2026-32253 fix is applied on top)"
         required: false
         type: string
         default: ""
@@ -31,7 +32,7 @@ jobs:
       run:
         shell: msys2 {0}
     env:
-      ENGINE_COMMIT: ${{ inputs.engine_commit || 'adc5c5a0bd80831ce495434bb16aee2cd4175fb8' }}
+      ENGINE_COMMIT: ${{ inputs.engine_commit || 'v0.4.8' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -42,13 +43,18 @@ jobs:
           git -C "$env:RUNNER_TEMP/apollo" checkout -q $env:ENGINE_COMMIT
           git -C "$env:RUNNER_TEMP/apollo" submodule update --init --recursive -q
           git -C "$env:RUNNER_TEMP/apollo" log -1 --format="engine commit %h (%cd) %s"
-          # Make sure the login-bypass fix is present before building
-          $bad = Select-String -Path "$env:RUNNER_TEMP/apollo/src/crypto.cpp" -Pattern "case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"
-          if ($bad) { Write-Error "This engine commit is missing the CVE-2026-32253 fix"; exit 1 }
+          # Security fix for CVE-2026-32253 (upstream commit 9fc623d), unless this commit already has it
+          $A = "$env:RUNNER_TEMP/apollo"
+          if (Select-String -Path "$A/src/crypto.cpp" -Pattern "case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY") {
+            git -C $A apply "$env:GITHUB_WORKSPACE/padlink/windows/engine-cve-2026-32253.patch"
+            if ($LASTEXITCODE -ne 0) { Write-Error "security patch did not apply"; exit 1 }
+          }
+          if (Select-String -Path "$A/src/crypto.cpp" -Pattern "case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY") { Write-Error "CVE-2026-32253 fix missing"; exit 1 }
           "CVE-2026-32253 fix present"
           # Small compatibility fix for the OpenSSL 4 that MSYS2 now ships
-          git -C "$env:RUNNER_TEMP/apollo" apply "$env:GITHUB_WORKSPACE/padlink/windows/engine-openssl4.patch"
-          if ($LASTEXITCODE -ne 0) { Write-Error "engine patch did not apply"; exit 1 }
+          git -C $A apply "$env:GITHUB_WORKSPACE/padlink/windows/engine-openssl4.patch"
+          if ($LASTEXITCODE -ne 0) { Write-Error "OpenSSL patch did not apply"; exit 1 }
+          git -C $A diff --stat
 
       - uses: msys2/setup-msys2@v2
         with:
@@ -95,7 +101,12 @@ jobs:
             -DSUNSHINE_ASSETS_DIR=assets \
             -DSUNSHINE_ENABLE_TRAY=OFF \
             -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF
-          ninja -C build
+          set +e
+          ninja -C build -k 0 > ninja.log 2>&1
+          S=$?
+          set -e
+          grep -cE "^\[[0-9]+/[0-9]+\]" ninja.log || true
+          if [ $S -ne 0 ]; then echo '::error::engine compile failed'; grep -E ' error:|^FAILED' ninja.log | sort -u | head -60; exit 1; fi
           cd build
           cpack -G NSIS
           ls -la *.exe
