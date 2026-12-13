@@ -1,8 +1,8 @@
 name: padlink-windows
 
 # Builds the PadLink tray app for Windows and bundles the streaming engine: the official
-# Vibepollo release MSI (github.com/Nonary/Vibepollo, GPLv3, an Apollo/Sunshine fork that
-# includes the CVE-2026-32253 fix). The MSI is downloaded from the GitHub release and its
+# Vibepollo release installer (github.com/Nonary/Vibepollo, GPLv3, an Apollo/Sunshine fork that
+# includes the CVE-2026-32253 fix). The installer is downloaded from the GitHub release and its
 # SHA-256 is checked against the digest GitHub publishes for that asset.
 # No secrets are used.
 
@@ -38,18 +38,18 @@ jobs:
           gh api "$url" > rel.json
           echo "release: $(jq -r .tag_name rel.json)  published $(jq -r .published_at rel.json)  prerelease=$(jq -r .prerelease rel.json)"
           echo "assets:"; jq -r '.assets[] | "  \(.name)  \(.size)  \(.digest // "no-digest")"' rel.json
-          # The Windows MSI (not debug symbols, not portable zips)
-          name=$(jq -r '[.assets[] | select(.name|test("\\.msi$";"i")) | select(.name|test("debug|symbol|pdb";"i")|not)][0].name // empty' rel.json)
-          if [ -z "$name" ]; then echo "::error::No .msi asset in this release"; exit 1; fi
+          # The Windows installer (VibepolloSetup-<tag>.exe, which wraps the MSI)
+          name=$(jq -r '[.assets[] | select(.name|test("^VibepolloSetup.*\\.exe$";"i"))][0].name // empty' rel.json)
+          if [ -z "$name" ]; then echo "::error::No VibepolloSetup .exe in this release"; exit 1; fi
           digest=$(jq -r --arg n "$name" '.assets[] | select(.name==$n) | .digest // empty' rel.json)
           dl=$(jq -r --arg n "$name" '.assets[] | select(.name==$n) | .browser_download_url' rel.json)
           mkdir -p engine
-          curl -fsSL --retry 4 -o engine/VibepolloSetup.msi "$dl"
-          got="sha256:$(sha256sum engine/VibepolloSetup.msi | cut -d' ' -f1)"
+          curl -fsSL --retry 4 -o engine/VibepolloSetup.exe "$dl"
+          got="sha256:$(sha256sum engine/VibepolloSetup.exe | cut -d' ' -f1)"
           echo "picked: $name"; echo "sha256: $got"
           if [ -n "$digest" ] && [ "$digest" != "$got" ]; then echo "::error::Checksum mismatch (expected $digest)"; exit 1; fi
           [ -z "$digest" ] && echo "::warning::GitHub published no digest for this asset; checksum logged above"
-          size=$(stat -c %s engine/VibepolloSetup.msi)
+          size=$(stat -c %s engine/VibepolloSetup.exe)
           if [ "$size" -lt 5000000 ]; then echo "::error::Installer is suspiciously small ($size bytes)"; exit 1; fi
           jq -r .tag_name rel.json > engine/VERSION.txt
 
@@ -90,7 +90,7 @@ jobs:
           ===================
           1. Unzip this folder somewhere permanent (for example Documents\PadLink).
           2. Run PadLink.exe. It asks for permission once, installs the display engine
-             (engine\VibepolloSetup.msi, the official release from github.com/Nonary/Vibepollo, GPLv3)
+             (engine\VibepolloSetup.exe, the official release from github.com/Nonary/Vibepollo, GPLv3)
              and sets it to use your Intel graphics.
           3. Double-click the PadLink tray icon and scan the code with PadLink on your iPad.
 

@@ -116,9 +116,11 @@ internal static class Setup
         }
 
         string msiLog = Path.Combine(Path.GetDirectoryName(Paths.SetupLog)!, "engine-install.log");
-        Log("Installing engine (silent MSI)... log: " + msiLog);
-        var psi = new ProcessStartInfo("msiexec.exe") { UseShellExecute = false };
-        foreach (var a in new[] { "/i", installer, "/qn", "/norestart", "/l*v", msiLog }) psi.ArgumentList.Add(a);
+        Log("Installing engine (silent)... log: " + msiLog);
+        // Vibepollo's setup passes these through to its embedded MSI and waits for it.
+        // Its own virtual display driver is installed by default; the game controller driver isn't needed.
+        var psi = new ProcessStartInfo(installer) { UseShellExecute = false };
+        foreach (var a in new[] { "/qn", "/norestart", "INSTALL_VIRTUAL_GAMEPAD_DRIVER=0", "/l*v", msiLog }) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
         if (!p.WaitForExit(15 * 60 * 1000)) throw new System.TimeoutException("Engine installer took too long");
         Log("Installer exit code " + p.ExitCode);

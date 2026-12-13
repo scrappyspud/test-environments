@@ -19,7 +19,7 @@ internal static class Paths
     public static string CredsFile => Path.Combine(DataDir, "creds.bin");
     public static string SetupLog => Path.Combine(DataDir, "setup.log");
 
-    public static string BundledInstaller => Path.Combine(AppContext.BaseDirectory, "engine", "VibepolloSetup.msi");
+    public static string BundledInstaller => Path.Combine(AppContext.BaseDirectory, "engine", "VibepolloSetup.exe");
 
     /// <summary>Folder the streaming engine is installed in, or null if it isn't installed.</summary>
     public static string? EngineRoot()
