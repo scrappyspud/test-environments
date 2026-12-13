@@ -26,10 +26,16 @@ internal static class Setup
             string user = secret[0].Trim(), pass = secret[1].Trim();
 
             string? root = Paths.EngineRoot();
-            if (root == null)
+            string bundledHash = File.Exists(Paths.BundledInstaller) ? HashFile(Paths.BundledInstaller) : "";
+            string installedHash = root != null && File.Exists(Path.Combine(root, "padlink-engine.sha256"))
+                ? File.ReadAllText(Path.Combine(root, "padlink-engine.sha256")).Trim() : "";
+            if (root == null || (bundledHash.Length > 0 && bundledHash != installedHash))
             {
+                // Missing, or a different (newer) engine came with this PadLink download
+                StopService();
                 InstallEngine();
                 root = Paths.EngineRoot() ?? throw new InvalidOperationException("Engine install finished but it wasn't found.");
+                if (bundledHash.Length > 0) File.WriteAllText(Path.Combine(root, "padlink-engine.sha256"), bundledHash);
             }
             Log("Engine folder: " + root);
 
@@ -40,6 +46,12 @@ internal static class Setup
             WriteConfig(root, adapter);
             SetCredentials(root, user, pass);
             StartService();
+            if (!WaitForEngine(TimeSpan.FromSeconds(30)))
+            {
+                Log("Engine service started but its local port 47990 never opened. See " + Path.Combine(root, "config", "sunshine.log"));
+                return 2;
+            }
+            Log("Engine answering on port 47990");
             Log("Done");
             return 0;
         }
@@ -55,6 +67,31 @@ internal static class Setup
     }
 
     private static void Log(string line) => _log?.WriteLine(line);
+
+    private static string HashFile(string path)
+    {
+        using var f = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(f));
+    }
+
+    private static bool WaitForEngine(TimeSpan timeout)
+    {
+        var until = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < until)
+        {
+            try
+            {
+                using var c = new System.Net.Sockets.TcpClient();
+                if (c.ConnectAsync("127.0.0.1", 47990).Wait(1000) && c.Connected) return true;
+            }
+            catch
+            {
+                // not up yet
+            }
+            Thread.Sleep(1000);
+        }
+        return false;
+    }
 
     private static void InstallEngine()
     {

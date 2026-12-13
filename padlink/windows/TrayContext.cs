@@ -25,7 +25,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_startWithWindows);
         menu.Items.Add("Repair setup", null, async (_, _) => await RunSetupAsync(force: true));
-        menu.Items.Add("Open setup log", null, (_, _) => Open(Paths.SetupLog));
+        menu.Items.Add("Open logs folder", null, (_, _) => Open(Paths.DataDir));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Quit PadLink", null, (_, _) => ExitThread());
 
@@ -37,9 +37,10 @@ internal sealed class TrayContext : ApplicationContext
             Visible = true,
         };
         _icon.DoubleClick += async (_, _) => await PairAsync();
+        Log.Write($"PadLink started from {AppContext.BaseDirectory} (engine: {Paths.EngineRoot() ?? "not installed"}, login saved: {Creds.Load() != null})");
 
-        // First run: set things up and add ourselves to startup
-        if (Creds.Load() == null)
+        // First run, or this download carries a different engine than the one installed: set up
+        if (Creds.Load() == null || EngineNeedsUpdate())
         {
             if (!IsStartWithWindows())
             {
@@ -60,22 +61,28 @@ internal sealed class TrayContext : ApplicationContext
 
     private async Task RunSetupAsync(bool force)
     {
-        if (_busy) return;
+        if (_busy)
+        {
+            Log.Write("Setup requested while setup is already running");
+            _icon.ShowBalloonTip(3000, "PadLink", "Setup is still running. Give it a minute.", ToolTipIcon.Info);
+            return;
+        }
         _busy = true;
+        Log.Write($"Setup start (force={force}, engine={(Paths.EngineRoot() ?? "not installed")})");
         try
         {
             if (!force)
             {
-                var answer = MessageBox.Show(
+                var answer = Ui.Show(
                     "PadLink needs to set itself up once. Windows will ask for permission.\n\nThis installs the display engine and sets it to use your Intel graphics, which keeps the battery happy.",
-                    "PadLink", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
-                if (answer != DialogResult.OK) return;
+                    MessageBoxButtons.OKCancel);
+                if (answer != DialogResult.OK) { Log.Write("Setup cancelled by user"); return; }
             }
 
             if (Paths.EngineRoot() == null && !File.Exists(Paths.BundledInstaller))
             {
-                MessageBox.Show("The engine installer is missing. Keep PadLink.exe next to its \"engine\" folder from the download.",
-                    "PadLink", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Log.Write("Engine installer missing at " + Paths.BundledInstaller);
+                Ui.Show("The engine installer is missing. Keep PadLink.exe next to its \"engine\" folder from the download.", icon: MessageBoxIcon.Error);
                 return;
             }
 
@@ -102,7 +109,9 @@ internal sealed class TrayContext : ApplicationContext
             catch (Win32Exception)
             {
                 // User said no to the permission prompt
+                Log.Write("Admin prompt declined");
                 File.Delete(secretFile);
+                _icon.ShowBalloonTip(4000, "PadLink", "Setup needs admin permission once. Choose Repair setup to try again.", ToolTipIcon.Warning);
                 return;
             }
             finally
@@ -110,10 +119,16 @@ internal sealed class TrayContext : ApplicationContext
                 if (File.Exists(secretFile)) File.Delete(secretFile);
             }
 
+            Log.Write("Setup finished with exit code " + code);
+            if (code == 2)
+            {
+                creds.Save();
+                Ui.Show("Setup finished, but the display engine didn't start.\n\nPlease send me this file:\nC:\\Program Files\\Apollo\\config\\sunshine.log", icon: MessageBoxIcon.Warning);
+                return;
+            }
             if (code != 0)
             {
-                MessageBox.Show("Setup didn't finish. Choose \"Open setup log\" from the tray menu to see why.",
-                    "PadLink", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Ui.Show("Setup didn't finish. Choose \"Open logs folder\" from the tray menu and send me setup.log.", icon: MessageBoxIcon.Warning);
                 return;
             }
 
@@ -128,6 +143,7 @@ internal sealed class TrayContext : ApplicationContext
 
     private async Task PairAsync()
     {
+        Log.Write("Pair iPad clicked");
         if (_pairForm != null && !_pairForm.IsDisposed)
         {
             _pairForm.Activate();
@@ -137,18 +153,37 @@ internal sealed class TrayContext : ApplicationContext
         var creds = Creds.Load();
         if (creds == null)
         {
+            Log.Write("No saved engine login yet: running setup first");
             await RunSetupAsync(force: false);
             creds = Creds.Load();
-            if (creds == null) return;
+            if (creds == null)
+            {
+                if (!_busy)
+                {
+                    Ui.Show("PadLink isn't set up yet, so there's nothing to pair with.\n\nChoose \"Repair setup\" from the tray menu and say yes to the admin prompt.", icon: MessageBoxIcon.Warning);
+                }
+                return;
+            }
         }
 
+        _icon.ShowBalloonTip(2000, "PadLink", "Getting a pairing code...", ToolTipIcon.None);
         try
         {
             using var api = new EngineApi();
             // The engine can take a few seconds to start after boot or setup
-            for (int i = 0; i < 10 && !await api.IsRunningAsync(); i++) await Task.Delay(1000);
+            bool up = false;
+            for (int i = 0; i < 15 && !(up = await api.IsRunningAsync()); i++) await Task.Delay(1000);
+            Log.Write("Engine reachable: " + up);
+            if (!up)
+            {
+                var again = Ui.Show("The display engine isn't running on this laptop.\n\nRepair setup now? (Windows will ask for permission.)", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (again == DialogResult.Yes) await RunSetupAsync(force: true);
+                return;
+            }
             await api.LoginAsync(creds);
+            Log.Write("Engine login OK");
             var code = await api.CreatePairingCodeAsync();
+            Log.Write($"Pairing code created for {code.Address}");
             _pairForm = new PairForm(code);
             _pairForm.FormClosed += (_, _) => _pairForm = null;
             _pairForm.Show();
@@ -156,7 +191,29 @@ internal sealed class TrayContext : ApplicationContext
         }
         catch (Exception e)
         {
-            MessageBox.Show("Couldn't start pairing.\n\n" + e.Message, "PadLink", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Log.Write("Pairing failed: " + e);
+            Ui.Show("Couldn't start pairing.\n\n" + e.Message + "\n\nIf this keeps happening, choose \"Open logs folder\" and send me padlink.log.", icon: MessageBoxIcon.Warning);
+        }
+    }
+
+    private static bool EngineNeedsUpdate()
+    {
+        try
+        {
+            string? root = Paths.EngineRoot();
+            if (root == null || !File.Exists(Paths.BundledInstaller)) return root == null;
+            string marker = Path.Combine(root, "padlink-engine.sha256");
+            string installed = File.Exists(marker) ? File.ReadAllText(marker).Trim() : "";
+            using var f = File.OpenRead(Paths.BundledInstaller);
+            string bundled = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(f));
+            bool update = installed != bundled;
+            if (update) Log.Write("Bundled engine differs from the installed one: will update");
+            return update;
+        }
+        catch (Exception e)
+        {
+            Log.Write("Engine version check failed: " + e.Message);
+            return false;
         }
     }
 

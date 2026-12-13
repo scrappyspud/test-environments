@@ -11,7 +11,7 @@ internal sealed record PairingCode(string Url, string Address, string Pin, strin
 /// <summary>Talks to the engine's local settings API (localhost only).</summary>
 internal sealed class EngineApi : IDisposable
 {
-    private const string Base = "https://localhost:47990";
+    private const string Base = "https://127.0.0.1:47990";
     private readonly CookieContainer _cookies = new();
     private readonly HttpClient _http;
 
@@ -34,8 +34,9 @@ internal sealed class EngineApi : IDisposable
             using var r = await _http.GetAsync("/");
             return true;
         }
-        catch
+        catch (Exception e)
         {
+            Log.Write("Engine check: " + e.GetBaseException().Message);
             return false;
         }
     }
@@ -43,6 +44,7 @@ internal sealed class EngineApi : IDisposable
     public async Task LoginAsync(Creds creds)
     {
         using var r = await _http.PostAsJsonAsync("/api/login", new { username = creds.User, password = creds.Password });
+        Log.Write("Engine login HTTP " + (int)r.StatusCode);
         if (r.StatusCode == HttpStatusCode.Unauthorized)
             throw new InvalidOperationException("The engine rejected PadLink's login. Choose \"Repair setup\" from the tray menu.");
         r.EnsureSuccessStatusCode();
@@ -54,6 +56,7 @@ internal sealed class EngineApi : IDisposable
         string word = RandomWord(6);
         using var r = await _http.PostAsJsonAsync("/api/otp", new { passphrase = word, deviceName = "iPad" });
         string body = await r.Content.ReadAsStringAsync();
+        Log.Write("Pairing code HTTP " + (int)r.StatusCode);
         if (!r.IsSuccessStatusCode)
             throw new InvalidOperationException("Couldn't create a pairing code: " + body);
 

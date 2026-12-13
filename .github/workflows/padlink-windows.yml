@@ -96,6 +96,18 @@ jobs:
           echo "system Boost $BV"
           sed -i -E "s/set\(BOOST_VERSION \"[0-9.]+\"\)/set(BOOST_VERSION \"$BV\")/" cmake/dependencies/Boost_Sunshine.cmake
           grep -n "set(BOOST_VERSION" cmake/dependencies/Boost_Sunshine.cmake
+          # Ship any DLLs the build links from MSYS2 (otherwise the engine can't start on a normal PC)
+          cat >> cmake/packaging/windows.cmake <<'CMK'
+
+          # PadLink: bundle runtime DLLs found by ldd
+          if(DEFINED PADLINK_DLL_DIR AND EXISTS "${PADLINK_DLL_DIR}")
+            file(GLOB PADLINK_DLLS "${PADLINK_DLL_DIR}/*.dll")
+            if(PADLINK_DLLS)
+              install(FILES ${PADLINK_DLLS} DESTINATION "." COMPONENT application)
+              install(FILES ${PADLINK_DLLS} DESTINATION "tools" COMPONENT application)
+            endif()
+          endif()
+          CMK
           cmake -B build -G Ninja -S . \
             -DCMAKE_BUILD_TYPE=Release \
             -DSUNSHINE_ASSETS_DIR=assets \
@@ -106,6 +118,14 @@ jobs:
           set -e
           grep -cE "^\[[0-9]+/[0-9]+\]" ninja.log || true
           if [ $S -ne 0 ]; then echo '::error::engine compile failed'; grep -E ' error:|^FAILED' ninja.log | sort -u | head -60; grep -E 'undefined reference|cannot find -l|multiple definition' ninja.log | sed -E 's/.*(undefined reference|cannot find|multiple definition)/\1/' | sort | uniq -c | sort -rn | head -40; exit 1; fi
+          # Find MSYS2 DLLs the programs need, copy them, and add them to the installer
+          mkdir -p padlink-dlls
+          for b in build/sunshine.exe build/tools/*.exe; do echo "== $b"; ldd "$b" | grep -i "/ucrt64/" || true; done
+          for b in build/sunshine.exe build/tools/*.exe; do ldd "$b"; done \
+            | awk '$3 ~ /^\/ucrt64\/bin\// {print $3}' | sort -u | grep -vi "zlib1.dll" \
+            | while read -r d; do cp -v "$d" padlink-dlls/; done
+          echo "bundled DLLs: $(ls padlink-dlls | wc -l)"; ls padlink-dlls
+          cmake -B build -DPADLINK_DLL_DIR="$(cygpath -m "$PWD/padlink-dlls")"
           cd build
           cpack -G NSIS
           ls -la cpack_artifacts/*.exe
