@@ -38,12 +38,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select the newest Xcode
+      - name: Select Xcode
         run: |
           set -euo pipefail
-          X="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sed -E 's/.*Xcode_([0-9.]+)[^/]*\.app/\1 &/' | sort -V | tail -1 | cut -d' ' -f2-)"
-          [ -n "$X" ] || X=/Applications/Xcode.app
-          sudo xcode-select -s "$X"
+          # The project's header paths point at /Applications/Xcode.app, so use that one
+          # (mixing two Xcode copies breaks the build with "Redefinition of module")
+          ls -ld /Applications/Xcode*.app
+          if [ -e /Applications/Xcode.app ]; then sudo xcode-select -s /Applications/Xcode.app; fi
           xcodebuild -version
 
       - name: Fetch moonlight-ios
