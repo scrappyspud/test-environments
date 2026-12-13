@@ -236,6 +236,21 @@ jobs:
           open(p, 'w').write('\n'.join(L)); print(f"guarded the MetalFX offsets block (lines {i+1}-{j+1}) for the older SDK")
           PY
           fi
+          if [ "${SDK%%.*}" -lt 27 ]; then
+            python - "$RUNNER_TEMP/nx/dm/gfx/nvn/nvn_mtl.m" <<'PY'
+          import sys
+          p = sys.argv[1]; s = open(p).read(); n = 0
+          # MetalFX properties only in the iOS 27 SDK (upstream's DLSS path): leave the scaler as iOS 26 has it
+          for old, new in [
+              ('if (@available(macOS 27.0, iOS 27.0, *)) native_out_mv = 1;', ';   /* iOS 26 SDK: no output-size motion vectors */'),
+              ('if (native_out_mv) d.outputResolutionMotionVectorsEnabled = YES;', ';'),
+              ('if (@available(macOS 27.0, iOS 27.0, *)) d.outputResolutionMotionVectorsEnabled = NO;', ';'),
+              ('if (@available(macOS 27.0, iOS 27.0, *)) mask_usage = sc.reactiveMaskTextureUsage;', 'if (0) {}'),
+              ('if (@available(macOS 27.0, iOS 27.0, *)) u = sc.reactiveMaskTextureUsage;', 'if (0) {}')]:
+              c = s.count(old); s = s.replace(old, new); n += c
+          open(p, 'w').write(s); print(f"replaced {n} iOS 27-only MetalFX uses for the older SDK")
+          PY
+          fi
 
       - name: Download your game files
         env:
