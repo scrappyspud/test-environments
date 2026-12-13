@@ -2,7 +2,7 @@ name: build-b
 
 # Packs a game you own (base + update from your Google Drive, plus your own prod.keys)
 # into an unsigned IPA with the upstream packer. Everything uploaded is encrypted.
-# The files can be NSP/XCI/NSZ/XCZ, or a dump (folders): a .zip/.rar/.7z holding base/exefs + base/romfs and/or
+# The files can be NSP/XCI/NSZ/XCZ, one NUP (base + updates in one file: the UPDATE link is then optional), or a dump (folders): a .zip/.rar/.7z holding base/exefs + base/romfs and/or
 # updates/<version>/exefs + romfs. A dump can be one archive in the BASE link (the UPDATE link is then optional).
 #
 # Secrets (Settings -> Secrets and variables -> Actions):
@@ -258,12 +258,12 @@ jobs:
             [ -s "${F:-}" ] || { echo "::error::Download $n failed (is the Drive link shared as 'Anyone with the link'?)"; exit 1; }
             L="$(printf '%s' "$F" | tr '[:upper:]' '[:lower:]')"
             case "$L" in
-              *.nsp|*.xci|*.nsz|*.xcz) mv "$F" "$G/" ;;
+              *.nsp|*.xci|*.nsz|*.xcz|*.nup) mv "$F" "$G/" ;;
               *) unar -q -o "$D/$n/x" "$F" && rm -f "$F"
-                 find "$D/$n/x" -type f \( -iname '*.nsp' -o -iname '*.xci' -o -iname '*.nsz' -o -iname '*.xcz' \) -exec mv {} "$G/" \; ;;
+                 find "$D/$n/x" -type f \( -iname '*.nsp' -o -iname '*.xci' -o -iname '*.nsz' -o -iname '*.xcz' -o -iname '*.nup' \) -exec mv {} "$G/" \; ;;
             esac
           done
-          if [ "$(ls "$G" | wc -l)" -ge 2 ]; then
+          if [ "$(ls "$G" | wc -l)" -ge 2 ] || ls "$G" | grep -qi '\.nup$'; then   # a NUP holds base, updates and DLC in one file
             echo "game files:"; ls -lh "$G" | awk 'NR>1{print $5, "file"}'
           else   # no pair of packages: a dump (folders) instead?
             P="$RUNNER_TEMP/work/dump"
