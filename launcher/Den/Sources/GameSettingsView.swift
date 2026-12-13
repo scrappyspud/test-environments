@@ -105,6 +105,17 @@ struct GameSettingsView: View {
 
     private func value(_ s: NXSetting) -> String { model.value(s) }
 
+    private func visible(_ s: NXSetting) -> Bool {
+        guard let n = s.needs, let eq = n.firstIndex(of: "=") else { return true }
+        let key = String(n[..<eq]), want = String(n[n.index(after: eq)...])
+        guard let other = settings.first(where: { $0.env == key }) else { return true }
+        return value(other) == want
+    }
+
+    private func visibleRows(in sec: String) -> [NXSetting] {
+        settings.filter { $0.sectionTitle == sec && visible($0) }
+    }
+
     // MARK: controller
 
     private var padItems: [String] {
