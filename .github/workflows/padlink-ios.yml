@@ -1,0 +1,110 @@
+name: padlink-ios
+
+# Builds PadLink for iPad: an unsigned IPA of moonlight-ios with padlink/ios/padlink.patch applied.
+# The patch adds QR-code pairing with the laptop's tray app, goes straight to the laptop's
+# desktop on open, asks the host for a virtual second screen at the iPad's resolution,
+# and makes a finger tap a click where you touch. Install the IPA into LiveContainer.
+# No secrets are used.
+
+on:
+  push:
+    branches: [padlink]
+    paths:
+      - "padlink/ios/**"
+      - ".github/workflows/padlink-ios.yml"
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Build machine image"
+        type: choice
+        options: [macos-26, xcode-27]
+        default: macos-26
+      src_commit:
+        description: "moonlight-ios commit to build from (blank = the tested one)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  TESTED_COMMIT: 002c6a0dae293f61edc671cbdb79075ed853cb10
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode
+        run: |
+          set -euo pipefail
+          X="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sed -E 's/.*Xcode_([0-9.]+)[^/]*\.app/\1 &/' | sort -V | tail -1 | cut -d' ' -f2-)"
+          [ -n "$X" ] || X=/Applications/Xcode.app
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+
+      - name: Fetch moonlight-ios
+        env:
+          SRC_COMMIT: ${{ inputs.src_commit }}
+        run: |
+          set -euo pipefail
+          C="${SRC_COMMIT:-$TESTED_COMMIT}"
+          git clone -q https://github.com/moonlight-stream/moonlight-ios.git "$RUNNER_TEMP/ml"
+          cd "$RUNNER_TEMP/ml"
+          git checkout -q "$C"
+          git submodule update --init --recursive -q
+          git log -1 --format='moonlight-ios %h (%cd)'
+
+      - name: Apply the PadLink patch
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ml"
+          git apply --whitespace=nowarn "$GITHUB_WORKSPACE/padlink/ios/padlink.patch"
+          git diff --stat
+          P=Limelight/Limelight-Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName PadLink" "$P" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string PadLink" "$P"
+          /usr/libexec/PlistBuddy -c "Delete :NSCameraUsageDescription" "$P" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'PadLink uses the camera only to scan the pairing code shown on your laptop.'" "$P"
+
+      - name: Download dependencies
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ml"
+          python3 setup-deps.py
+          xcodebuild -downloadPlatform iOS || echo "::warning::iOS platform download failed (may already be installed)"
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ml"
+          set +e
+          xcodebuild -project Moonlight.xcodeproj -scheme Moonlight -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            PRODUCT_BUNDLE_IDENTIFIER=io.padlink.ipad \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > "$RUNNER_TEMP/build.log" 2>&1
+          S=$?
+          set -e
+          grep -E "error:|warning: .*PadLink|\*\* BUILD" "$RUNNER_TEMP/build.log" | sed -E 's#/Users/runner/[^ :]*/##g' | cut -c1-300 | head -n 60 || true
+          if [ $S -ne 0 ]; then tail -n 40 "$RUNNER_TEMP/build.log" | sed -E 's#/Users/runner/[^ :]*/##g'; exit $S; fi
+
+      - name: Package the IPA
+        run: |
+          set -euo pipefail
+          APP="$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name '*.app' -type d | head -1)"
+          [ -n "$APP" ] || { echo "::error::no .app produced"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/pkg/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/pkg/Payload/"
+          cd "$RUNNER_TEMP/pkg"
+          zip -qry "$RUNNER_TEMP/PadLink.ipa" Payload
+          ls -lh "$RUNNER_TEMP/PadLink.ipa"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PadLink-ipad
+          path: ${{ runner.temp }}/PadLink.ipa
+          retention-days: 3

@@ -1,0 +1,81 @@
+name: padlink-windows
+
+# Builds the PadLink tray app for Windows and bundles the streaming engine's official installer
+# (ClassicOldSong/Apollo, GPLv3) next to it. Download the zip, unzip it anywhere, run PadLink.exe.
+# No secrets are used.
+
+on:
+  push:
+    branches: [padlink]
+    paths:
+      - "padlink/windows/**"
+      - ".github/workflows/padlink-windows.yml"
+  workflow_dispatch:
+    inputs:
+      engine_tag:
+        description: "Engine release tag to bundle"
+        required: false
+        type: string
+        default: "v0.4.8"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build the tray app
+        shell: pwsh
+        run: |
+          dotnet publish padlink/windows/PadLink.csproj -c Release -o "$env:RUNNER_TEMP/out" -nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem "$env:RUNNER_TEMP/out"
+
+      - name: Fetch the engine installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.engine_tag || 'v0.4.8' }}
+        run: |
+          $rel = gh api "repos/ClassicOldSong/Apollo/releases/tags/$env:TAG" | ConvertFrom-Json
+          $rel.assets | ForEach-Object { "asset: $($_.name)  $([math]::Round($_.size/1MB,1)) MB" }
+          $exe = $rel.assets | Where-Object { $_.name -like '*.exe' } | Select-Object -First 1
+          if (-not $exe) { Write-Error "No .exe installer in release $env:TAG"; exit 1 }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/out/engine" | Out-Null
+          $dest = "$env:RUNNER_TEMP/out/engine/ApolloSetup.exe"
+          Invoke-WebRequest -Uri $exe.browser_download_url -OutFile $dest
+          $sig = Get-AuthenticodeSignature $dest
+          "engine: $($exe.name)  sha256 $((Get-FileHash $dest -Algorithm SHA256).Hash)"
+          "signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+
+      - name: Add the readme
+        shell: pwsh
+        run: |
+          @"
+          PadLink for Windows
+          ===================
+          1. Unzip this folder somewhere permanent (for example Documents\PadLink).
+          2. Run PadLink.exe. It asks for permission once, installs the display engine
+             (engine\ApolloSetup.exe, from github.com/ClassicOldSong/Apollo, GPLv3)
+             and sets it to use your Intel graphics.
+          3. Double-click the PadLink tray icon and scan the code with PadLink on your iPad.
+
+          Windows may say "Windows protected your PC" because PadLink isn't code-signed.
+          Click "More info" then "Run anyway".
+          "@ | Set-Content "$env:RUNNER_TEMP/out/README.txt"
+          Compress-Archive -Path "$env:RUNNER_TEMP/out/*" -DestinationPath "$env:RUNNER_TEMP/PadLink-windows.zip"
+          Get-Item "$env:RUNNER_TEMP/PadLink-windows.zip" | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PadLink-windows
+          path: ${{ runner.temp }}/PadLink-windows.zip
+          retention-days: 3

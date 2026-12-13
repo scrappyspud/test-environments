@@ -1,0 +1,516 @@
+diff --git a/Limelight/Database/TemporarySettings.m b/Limelight/Database/TemporarySettings.m
+index 8a2d15c..0ac4809 100644
+--- a/Limelight/Database/TemporarySettings.m
++++ b/Limelight/Database/TemporarySettings.m
+@@ -91,7 +91,9 @@
+     self.multiController = settings.multiController;
+     self.swapABXYButtons = settings.swapABXYButtons;
+     self.onscreenControls = settings.onscreenControls;
+-    self.absoluteTouchMode = settings.absoluteTouchMode;
++    // PadLink: the iPad is a touch screen for the laptop, so a finger tap is a click
++    // where you touch (the Apple Pencil is always sent as a real pen)
++    self.absoluteTouchMode = YES;
+     self.statsOverlay = settings.statsOverlay;
+     self.videoScalingMode = (typeof(self.videoScalingMode))settings.videoScalingMode;
+ #endif
+diff --git a/Limelight/Network/HttpManager.m b/Limelight/Network/HttpManager.m
+index f596630..3fc4c0f 100644
+--- a/Limelight/Network/HttpManager.m
++++ b/Limelight/Network/HttpManager.m
+@@ -355,7 +355,7 @@
+     // indicated by a negative version in the last field.
+     int fps = (config.frameRate > 60 && ![config.appVersion containsString:@".-"]) ? 0 : config.frameRate;
+     
+-    NSString* urlString = [NSString stringWithFormat:@"%@/%@?uniqueid=%@&appid=%@&mode=%dx%dx%d&additionalStates=1&sops=%d&rikey=%@&rikeyid=%d%@&localAudioPlayMode=%d&surroundAudioInfo=%d&remoteControllersBitmap=%d&gcmap=%d&gcpersist=%d%s",
++    NSString* urlString = [NSString stringWithFormat:@"%@/%@?uniqueid=%@&appid=%@&mode=%dx%dx%d&additionalStates=1&sops=%d&rikey=%@&rikeyid=%d%@&localAudioPlayMode=%d&surroundAudioInfo=%d&remoteControllersBitmap=%d&gcmap=%d&gcpersist=%d&virtualDisplay=1&scaleFactor=200%s",
+                            _baseHTTPSURL, verb, _uniqueId,
+                            config.appID,
+                            config.width, config.height, fps,
+diff --git a/Limelight/Network/PairManager.h b/Limelight/Network/PairManager.h
+index 2cc29d2..405e170 100644
+--- a/Limelight/Network/PairManager.h
++++ b/Limelight/Network/PairManager.h
+@@ -19,4 +19,7 @@
+ 
+ @interface PairManager : NSOperation
+ - (id) initWithManager:(HttpManager*)httpManager clientCert:(NSData*)clientCert callback:(id<PairCallback>)callback;
++// PadLink: one-time pairing code from the laptop's tray app (no PIN typing)
+++ (void) setOneTimePin:(NSString*)pin passphrase:(NSString*)passphrase;
+++ (BOOL) hasOneTimePin;
+ @end
+diff --git a/Limelight/Network/PairManager.m b/Limelight/Network/PairManager.m
+index e205224..55341f5 100644
+--- a/Limelight/Network/PairManager.m
++++ b/Limelight/Network/PairManager.m
+@@ -13,11 +13,17 @@
+ #import "ServerInfoResponse.h"
+ 
+ #include "Limelight.h"
++#import <CommonCrypto/CommonDigest.h>
++
++// PadLink: one-time pairing code (pin + passphrase) scanned from the laptop
++static NSString* sOtpPin = nil;
++static NSString* sOtpPassphrase = nil;
+ 
+ @implementation PairManager {
+     HttpManager* _httpManager;
+     NSData* _clientCert;
+     id<PairCallback> _callback;
++    NSString* _otpPassphrase;
+ }
+ 
+ - (id) initWithManager:(HttpManager*)httpManager clientCert:(NSData*)clientCert callback:(id<PairCallback>)callback {
+@@ -28,9 +34,41 @@
+     return self;
+ }
+ 
+++ (void) setOneTimePin:(NSString*)pin passphrase:(NSString*)passphrase {
++    @synchronized ([PairManager class]) {
++        sOtpPin = pin;
++        sOtpPassphrase = passphrase;
++    }
++}
++
+++ (BOOL) hasOneTimePin {
++    @synchronized ([PairManager class]) {
++        return sOtpPin != nil && sOtpPassphrase != nil;
++    }
++}
++
++// Uppercase hex SHA-256 of pin + salt + passphrase, as the host expects in "otpauth"
+++ (NSString*) otpAuthForPin:(NSString*)pin salt:(NSString*)salt passphrase:(NSString*)passphrase {
++    NSData* plain = [[NSString stringWithFormat:@"%@%@%@", pin, salt, passphrase] dataUsingEncoding:NSUTF8StringEncoding];
++    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
++    CC_SHA256(plain.bytes, (CC_LONG)plain.length, digest);
++    NSMutableString* hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
++    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
++        [hex appendFormat:@"%02X", digest[i]];
++    }
++    return hex;
++}
++
+ - (void) main {
+     // We have to call startPairing before calling any other _callback functions
+-    NSString* PIN = [self generatePIN];
++    NSString* otpPin = nil;
++    NSString* otpPassphrase = nil;
++    @synchronized ([PairManager class]) {
++        otpPin = sOtpPin;
++        otpPassphrase = sOtpPassphrase;
++    }
++    _otpPassphrase = (otpPin != nil) ? otpPassphrase : nil;
++    NSString* PIN = (otpPin != nil) ? otpPin : [self generatePIN];
+     [_callback startPairing:PIN];
+     if (PIN == nil) {
+         [_callback pairFailed:@"Failed to generate PIN"];
+@@ -162,6 +200,19 @@
+ 
+         NSString* path = req->path != NULL ? [NSString stringWithUTF8String:req->path] : nil;
+         NSString* query = req->query != NULL ? [NSString stringWithUTF8String:req->query] : nil;
++        // PadLink: add the one-time-code proof to the first pairing request
++        if (_otpPassphrase != nil && query != nil && [query containsString:@"phrase=getservercert"]) {
++            NSString* salt = nil;
++            for (NSString* pair in [query componentsSeparatedByString:@"&"]) {
++                if ([pair hasPrefix:@"salt="]) {
++                    salt = [pair substringFromIndex:5];
++                }
++            }
++            if (salt != nil) {
++                query = [query stringByAppendingFormat:@"&otpauth=%@",
++                         [PairManager otpAuthForPin:PIN salt:salt passphrase:_otpPassphrase]];
++            }
++        }
+         NSData* postBody = req->postBody != NULL ? [NSData dataWithBytes:req->postBody length:req->postBodyLength] : nil;
+         NSString* contentType = req->contentType != NULL ? [NSString stringWithUTF8String:req->contentType] : nil;
+         BOOL useHttps = req->useHttps;
+@@ -189,6 +240,12 @@
+ 
+     LiFreePairingContext(ctx);
+ 
++    // PadLink: a one-time code works only once
++    if (_otpPassphrase != nil) {
++        [PairManager setOneTimePin:nil passphrase:nil];
++        _otpPassphrase = nil;
++    }
++
+     switch (status) {
+         case LI_PS_OK:
+             if (unverifiedServerCert == nil) {
+diff --git a/Limelight/ViewControllers/MainFrameViewController.m b/Limelight/ViewControllers/MainFrameViewController.m
+index 89e25b3..bccb146 100644
+--- a/Limelight/ViewControllers/MainFrameViewController.m
++++ b/Limelight/ViewControllers/MainFrameViewController.m
+@@ -34,6 +34,127 @@
+ #endif
+ 
+ #import <VideoToolbox/VideoToolbox.h>
++#import "PairManager.h"
++
++#if !TARGET_OS_TV
++@import AVFoundation;
++
++// PadLink: full-screen camera view that reads the pairing QR code shown by the laptop's tray app
++@interface PLScanViewController : UIViewController <AVCaptureMetadataOutputObjectsDelegate>
++@property (nonatomic, copy) void (^onCode)(NSString* code);
++@end
++
++@implementation PLScanViewController {
++    AVCaptureSession* _session;
++    AVCaptureVideoPreviewLayer* _preview;
++    BOOL _done;
++}
++
++- (void)viewDidLoad {
++    [super viewDidLoad];
++    self.view.backgroundColor = UIColor.blackColor;
++
++    UILabel* hint = [[UILabel alloc] init];
++    hint.text = @"Point at the code on your laptop";
++    hint.textColor = UIColor.whiteColor;
++    hint.font = [UIFont systemFontOfSize:22 weight:UIFontWeightSemibold];
++    hint.textAlignment = NSTextAlignmentCenter;
++    hint.translatesAutoresizingMaskIntoConstraints = NO;
++
++    UIButton* cancel = [UIButton buttonWithType:UIButtonTypeSystem];
++    [cancel setTitle:@"Cancel" forState:UIControlStateNormal];
++    cancel.titleLabel.font = [UIFont systemFontOfSize:20];
++    cancel.tintColor = UIColor.whiteColor;
++    cancel.translatesAutoresizingMaskIntoConstraints = NO;
++    [cancel addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
++
++    _session = [[AVCaptureSession alloc] init];
++    AVCaptureDevice* camera = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
++    AVCaptureDeviceInput* input = camera != nil ? [AVCaptureDeviceInput deviceInputWithDevice:camera error:nil] : nil;
++    if (input != nil && [_session canAddInput:input]) {
++        [_session addInput:input];
++        AVCaptureMetadataOutput* output = [[AVCaptureMetadataOutput alloc] init];
++        if ([_session canAddOutput:output]) {
++            [_session addOutput:output];
++            [output setMetadataObjectsDelegate:self queue:dispatch_get_main_queue()];
++            if ([output.availableMetadataObjectTypes containsObject:AVMetadataObjectTypeQRCode]) {
++                output.metadataObjectTypes = @[AVMetadataObjectTypeQRCode];
++            }
++        }
++        _preview = [AVCaptureVideoPreviewLayer layerWithSession:_session];
++        _preview.videoGravity = AVLayerVideoGravityResizeAspectFill;
++        [self.view.layer addSublayer:_preview];
++    }
++    else {
++        hint.text = @"The camera isn't available. Use \"Type the code\" instead.";
++    }
++
++    [self.view addSubview:hint];
++    [self.view addSubview:cancel];
++    [NSLayoutConstraint activateConstraints:@[
++        [hint.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
++        [hint.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:24],
++        [hint.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor constant:16],
++        [cancel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
++        [cancel.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-24],
++    ]];
++}
++
++- (void)viewDidLayoutSubviews {
++    [super viewDidLayoutSubviews];
++    _preview.frame = self.view.bounds;
++    AVCaptureConnection* conn = _preview.connection;
++    if (conn != nil && conn.isVideoOrientationSupported) {
++        switch (self.view.window.windowScene.interfaceOrientation) {
++            case UIInterfaceOrientationLandscapeLeft: conn.videoOrientation = AVCaptureVideoOrientationLandscapeLeft; break;
++            case UIInterfaceOrientationLandscapeRight: conn.videoOrientation = AVCaptureVideoOrientationLandscapeRight; break;
++            case UIInterfaceOrientationPortraitUpsideDown: conn.videoOrientation = AVCaptureVideoOrientationPortraitUpsideDown; break;
++            default: conn.videoOrientation = AVCaptureVideoOrientationPortrait; break;
++        }
++    }
++}
++
++- (void)viewDidAppear:(BOOL)animated {
++    [super viewDidAppear:animated];
++    AVCaptureSession* session = _session;
++    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
++        [session startRunning];
++    });
++}
++
++- (void)viewWillDisappear:(BOOL)animated {
++    [super viewWillDisappear:animated];
++    AVCaptureSession* session = _session;
++    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
++        [session stopRunning];
++    });
++}
++
++- (void)cancelTapped {
++    _done = YES;
++    [self dismissViewControllerAnimated:YES completion:nil];
++}
++
++- (void)captureOutput:(AVCaptureOutput *)output didOutputMetadataObjects:(NSArray<__kindof AVMetadataObject *> *)metadataObjects fromConnection:(AVCaptureConnection *)connection {
++    if (_done) {
++        return;
++    }
++    for (AVMetadataObject* obj in metadataObjects) {
++        if ([obj isKindOfClass:[AVMetadataMachineReadableCodeObject class]]) {
++            NSString* value = ((AVMetadataMachineReadableCodeObject*)obj).stringValue;
++            if (value.length > 0) {
++                _done = YES;
++                void (^onCode)(NSString*) = self.onCode;
++                [self dismissViewControllerAnimated:YES completion:^{
++                    if (onCode) onCode(value);
++                }];
++                return;
++            }
++        }
++    }
++}
++@end
++#endif
+ 
+ #include <Limelight.h>
+ 
+@@ -53,6 +174,8 @@
+     NSArray* _sortedAppList;
+     NSCache* _boxArtCache;
+     bool _background;
++    // PadLink: go straight to the laptop's desktop once the app list arrives
++    BOOL _plAutoLaunch;
+     BOOL _largeAppTiles;
+ #if TARGET_OS_TV
+     UITapGestureRecognizer* _menuRecognizer;
+@@ -64,8 +187,11 @@ static NSMutableSet* hostList;
+     // Needs to be synchronous to ensure the alert is shown before any potential
+     // failure callback could be invoked.
+     dispatch_sync(dispatch_get_main_queue(), ^{
++        NSString* pairMessage = [PairManager hasOneTimePin]
++            ? @"Connecting to your laptop for the first time..."
++            : [NSString stringWithFormat:@"Enter the following PIN on the host machine: %@\n\nIf your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.", PIN];
+         self->_pairAlert = [UIAlertController alertControllerWithTitle:@"Pairing"
+-                                                               message:[NSString stringWithFormat:@"Enter the following PIN on the host machine: %@\n\nIf your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.", PIN]
++                                                               message:pairMessage
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+         [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
+             self->_pairAlert = nil;
+@@ -108,6 +234,7 @@ static NSMutableSet* hostList;
+     dispatch_async(dispatch_get_main_queue(), ^{
+         // Store the cert from pairing with the host
+         self->_selectedHost.serverCert = serverCert;
++        self->_plAutoLaunch = YES;
+         
+         [self->_pairAlert dismissViewControllerAnimated:YES completion:nil];
+         self->_pairAlert = nil;
+@@ -245,7 +372,9 @@ static NSMutableSet* hostList;
+                 [self updateAppsForHost:host];
+                 [self->_appManager stopRetrieving];
+                 [self->_appManager retrieveAssetsFromHost:host];
+-                [self hideLoadingFrame: nil];
++                [self hideLoadingFrame: ^{
++                    [self plMaybeAutoLaunch:host];
++                }];
+             });
+         }
+     });
+@@ -615,7 +744,168 @@ static NSMutableSet* hostList;
+     [[self activeViewController] presentViewController:longClickAlert animated:YES completion:nil];
+ }
+ 
++- (void) plMaybeAutoLaunch:(TemporaryHost*)host {
++    if (!_plAutoLaunch || host != _selectedHost || _background) {
++        return;
++    }
++    _plAutoLaunch = NO;
++
++    TemporaryApp* desktop = nil;
++    for (TemporaryApp* app in host.appList) {
++        if ([app.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame) {
++            desktop = app;
++            break;
++        }
++    }
++    if (desktop == nil) {
++        desktop = [_sortedAppList firstObject];
++    }
++    if (desktop == nil) {
++        return;
++    }
++
++    Log(LOG_I, @"PadLink: opening %@ on %@", desktop.name, host.name);
++    TemporaryApp* running = [self findRunningApp:host];
++    if (running != nil && running != desktop && ![running.id isEqualToString:desktop.id]) {
++        // Something else is running on the laptop: let the user choose
++        [self appClicked:desktop view:nil];
++        return;
++    }
++    [_appManager stopRetrieving];
++    [self prepareToStreamApp:desktop];
++    [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
++}
++
++#if !TARGET_OS_TV
++- (void) plShowScanner {
++    PLScanViewController* scanner = [[PLScanViewController alloc] init];
++    scanner.modalPresentationStyle = UIModalPresentationFullScreen;
++    __weak MainFrameViewController* weakSelf = self;
++    scanner.onCode = ^(NSString* code) {
++        [weakSelf plHandlePairingCode:code];
++    };
++    [[self activeViewController] presentViewController:scanner animated:YES completion:nil];
++}
++
++- (void) plShowTypedCodeEntry {
++    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Type the code"
++                                                                   message:@"On your laptop, open the PadLink tray icon and choose Pair iPad. Type the address and the 4-digit code it shows."
++                                                            preferredStyle:UIAlertControllerStyleAlert];
++    [alert addTextFieldWithConfigurationHandler:^(UITextField* tf) {
++        tf.placeholder = @"Address, e.g. 192.168.1.20";
++        tf.keyboardType = UIKeyboardTypeDecimalPad;
++    }];
++    [alert addTextFieldWithConfigurationHandler:^(UITextField* tf) {
++        tf.placeholder = @"4-digit code";
++        tf.keyboardType = UIKeyboardTypeNumberPad;
++    }];
++    [alert addTextFieldWithConfigurationHandler:^(UITextField* tf) {
++        tf.placeholder = @"Word shown under the code";
++        tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
++        tf.autocorrectionType = UITextAutocorrectionTypeNo;
++    }];
++    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
++    [alert addAction:[UIAlertAction actionWithTitle:@"Connect" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
++        NSString* addr = [alert.textFields[0].text trim];
++        NSString* pin = [alert.textFields[1].text trim];
++        NSString* word = [alert.textFields[2].text trim];
++        [self plPairWithAddress:addr pin:pin passphrase:word];
++    }]];
++    [[self activeViewController] presentViewController:alert animated:YES completion:nil];
++}
++
++// Accepts art://HOST:PORT?pin=1234&passphrase=WORD&name=NAME (the tray app's QR code)
++- (void) plHandlePairingCode:(NSString*)code {
++    NSURLComponents* url = [NSURLComponents componentsWithString:code];
++    NSString* pin = nil;
++    NSString* passphrase = nil;
++    for (NSURLQueryItem* item in url.queryItems) {
++        if ([item.name isEqualToString:@"pin"]) pin = item.value;
++        else if ([item.name isEqualToString:@"passphrase"]) passphrase = item.value;
++    }
++    if (url.host.length == 0 || pin.length == 0 || passphrase.length == 0) {
++        UIAlertController* bad = [UIAlertController alertControllerWithTitle:@"That's not a PadLink code"
++                                                                     message:@"Scan the code from the PadLink tray icon on your laptop."
++                                                              preferredStyle:UIAlertControllerStyleAlert];
++        [bad addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
++        [[self activeViewController] presentViewController:bad animated:YES completion:nil];
++        return;
++    }
++    NSString* addr = url.host;
++    if (url.port != nil && url.port.intValue != 47989) {
++        addr = [NSString stringWithFormat:@"%@:%@", url.host, url.port];
++    }
++    [self plPairWithAddress:addr pin:pin passphrase:passphrase];
++}
++
++- (void) plPairWithAddress:(NSString*)hostAddress pin:(NSString*)pin passphrase:(NSString*)passphrase {
++    if (hostAddress.length == 0 || pin.length == 0 || passphrase.length < 4) {
++        return;
++    }
++    [PairManager setOneTimePin:pin passphrase:passphrase];
++    [self showLoadingFrame:^{
++        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
++            [self->_discMan discoverHost:hostAddress withCallback:^(TemporaryHost* found, NSString* error) {
++                dispatch_async(dispatch_get_main_queue(), ^{
++                    if (found == nil) {
++                        [PairManager setOneTimePin:nil passphrase:nil];
++                        UIAlertController* fail = [UIAlertController alertControllerWithTitle:@"Can't reach your laptop"
++                                                                                      message:[NSString stringWithFormat:@"%@\n\nMake sure the iPad and the laptop are on the same Wi-Fi.", error ?: @""]
++                                                                               preferredStyle:UIAlertControllerStyleAlert];
++                        [fail addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
++                        [self hideLoadingFrame:^{
++                            [[self activeViewController] presentViewController:fail animated:YES completion:nil];
++                        }];
++                        return;
++                    }
++                    TemporaryHost* host = found;
++                    @synchronized(hostList) {
++                        for (TemporaryHost* existing in hostList) {
++                            if (existing.uuid.length > 0 && [existing.uuid isEqualToString:found.uuid]) {
++                                existing.activeAddress = existing.address = found.address;
++                                existing.state = StateOnline;
++                                host = existing;
++                                break;
++                            }
++                        }
++                        if (host == found) {
++                            [hostList addObject:found];
++                        }
++                    }
++                    [self updateHosts];
++                    [self hideLoadingFrame:^{
++                        // A non-nil view means "the user asked", which lets pairing start
++                        [self hostClicked:host view:self.view];
++                    }];
++                });
++            }];
++        });
++    }];
++}
++#endif
++
+ - (void) addHostClicked {
++#if !TARGET_OS_TV
++    UIAlertController* choice = [UIAlertController alertControllerWithTitle:@"Connect your laptop"
++                                                                     message:@"On the laptop, click the PadLink tray icon and choose Pair iPad."
++                                                              preferredStyle:UIAlertControllerStyleAlert];
++    [choice addAction:[UIAlertAction actionWithTitle:@"Scan the code" style:UIAlertActionStyleDefault handler:^(UIAlertAction* a) {
++        [self plShowScanner];
++    }]];
++    [choice addAction:[UIAlertAction actionWithTitle:@"Type the code" style:UIAlertActionStyleDefault handler:^(UIAlertAction* a) {
++        [self plShowTypedCodeEntry];
++    }]];
++    [choice addAction:[UIAlertAction actionWithTitle:@"Add by address only" style:UIAlertActionStyleDefault handler:^(UIAlertAction* a) {
++        [self plAddHostByAddress];
++    }]];
++    [choice addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
++    [[self activeViewController] presentViewController:choice animated:YES completion:nil];
++#else
++    [self plAddHostByAddress];
++#endif
++}
++
++- (void) plAddHostByAddress {
+     Log(LOG_D, @"Clicked add host");
+     UIAlertController* alertController = [UIAlertController alertControllerWithTitle:@"Add Host Manually" message:@"If Moonlight doesn't find your local gaming PC automatically,\nenter the IP address of your PC" preferredStyle:UIAlertControllerStyleAlert];
+     [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+@@ -710,6 +1000,19 @@ static NSMutableSet* hostList;
+ #endif
+     
+     _streamConfig.bitRate = [streamSettings.bitrate intValue];
++
++#if !TARGET_OS_TV
++    // PadLink: always the iPad's own resolution, 60 Hz, and a bitrate that keeps
++    // text sharp without working the Wi-Fi (and both batteries) too hard
++    {
++        CGSize nativeRes = [Utils getDisplayResolutionForWindow:self.view.window safeArea:NO];
++        _streamConfig.width = nativeRes.width;
++        _streamConfig.height = nativeRes.height;
++        _streamConfig.frameRate = MIN(60, (int)screen.maximumFramesPerSecond);
++        _streamConfig.bitRate = 20000;
++        Log(LOG_I, @"PadLink stream: %dx%d at %d FPS, %d kbps", _streamConfig.width, _streamConfig.height, _streamConfig.frameRate, _streamConfig.bitRate);
++    }
++#endif
+     _streamConfig.optimizeGameSettings = streamSettings.optimizeGames;
+     _streamConfig.playAudioOnPC = streamSettings.playAudioOnPC;
+     _streamConfig.useFramePacing = streamSettings.useFramePacing;
+@@ -1125,6 +1428,7 @@ static NSMutableSet* hostList;
+     
+     [self retrieveSavedHosts];
+     _discMan = [[DiscoveryManager alloc] initWithHosts:[hostList allObjects] andCallback:self];
++    _plAutoLaunch = YES;
+         
+     if ([hostList count] == 1) {
+         [self hostClicked:[hostList anyObject] view:nil];
+@@ -1217,6 +1521,7 @@ static NSMutableSet* hostList;
+ -(void)handleEnterBackground
+ {
+     _background = YES;
++    _plAutoLaunch = YES;
+     
+     [_discMan stopDiscovery];
+ }
