@@ -432,24 +432,28 @@ struct AddTile: View {
 struct ActionRow: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var controller: ControllerInput
+    @EnvironmentObject var drive: GameDrive
     @Binding var sheet: DenSheet?
 
     var body: some View {
+        let ready = library.focused.map { drive.readiness(for: $0) }
+        let locked = ready?.blocks ?? false
         HStack(spacing: 12) {
             Button {
                 if let g = library.focused { library.launch(g) }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "play.fill")
-                    Text("Play")
+                    Image(systemName: locked ? "lock.fill" : "play.fill")
+                    Text(locked ? (ready?.label ?? "Locked") : "Play")
                 }
-                .font(Theme.rounded(20, .bold))
-                .foregroundStyle(Theme.accentInk)
+                .font(Theme.rounded(locked ? 17 : 20, .bold))
+                .foregroundStyle(locked ? Theme.inkSoft : Theme.accentInk)
                 .padding(.horizontal, 28).padding(.vertical, 13)
-                .background(Theme.accent, in: Capsule())
-                .shadow(color: Theme.accent.opacity(0.4), radius: 12, y: 4)
+                .background(locked ? Color.white.opacity(0.10) : Theme.accent, in: Capsule())
+                .shadow(color: locked ? .clear : Theme.accent.opacity(0.4), radius: 12, y: 4)
             }
             .buttonStyle(.plain)
+            .disabled(locked)
 
             Button {
                 if let g = library.focused { sheet = .details(g.id) }
