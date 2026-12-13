@@ -59,8 +59,6 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>GCSupportsControllerUserInteraction</key>
-	<true/>
 	<key>GCSupportedGameControllers</key>
 	<array>
 		<dict>

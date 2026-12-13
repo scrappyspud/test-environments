@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DetailView: View {
     @EnvironmentObject var library: Library
+    @EnvironmentObject var controller: ControllerInput
     @Environment(\.dismiss) private var dismiss
     var gameID: String
     @Binding var sheet: DenSheet?
@@ -59,11 +60,15 @@ struct DetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Theme.ink, lineWidth: 3))
                 .shadow(radius: 12, y: 6)
+                .onTapGesture { library.launch(g); dismiss() }   // tapping the art plays too
             VStack(alignment: .leading, spacing: 8) {
                 Text(g.displayName).font(Theme.rounded(32, .bold)).foregroundStyle(Theme.ink).lineLimit(2)
                 Text(subtitle(g)).font(Theme.rounded(16, .medium)).foregroundStyle(Theme.inkSoft)
                 Button { library.launch(g); dismiss() } label: {
-                    Label("Play", systemImage: "play.fill")
+                    HStack(spacing: 8) {
+                        if controller.connected { ButtonGlyph(letter: "A", dark: true) } else { Image(systemName: "play.fill") }
+                        Text("Play")
+                    }
                         .font(Theme.rounded(18, .bold)).foregroundStyle(Theme.accentInk)
                         .padding(.horizontal, 24).padding(.vertical, 10)
                         .background(Theme.accent, in: Capsule())

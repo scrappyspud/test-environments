@@ -127,15 +127,25 @@ struct HomeView: View {
     }
 
     private func handle(_ e: ControllerInput.Event) {
-        if sheet != nil {
-            if e == .b { sheet = nil }
+        if let open = sheet {
+            switch (open, e) {
+            case (_, .b):
+                sheet = nil
+            case (.details(let id), .a):
+                // A on a game's page plays it, wherever the focus is
+                if let g = library.games.first(where: { $0.id == id }) {
+                    sheet = nil
+                    library.launch(g)
+                }
+            default:
+                break
+            }
             return
         }
         switch e {
         case .left: library.focus(offset: -1)
         case .right: library.focus(offset: 1)
-        case .a: if let g = library.focused { library.launch(g) }
-        case .x, .y: if let g = library.focused { sheet = .details(g.id) }
+        case .a, .x, .y: if let g = library.focused { sheet = .details(g.id) }
         case .menu: sheet = .stats
         default: break
         }
@@ -259,7 +269,7 @@ struct Shelf: View {
                             .id(g.id)
                             .onTapGesture {
                                 if g.id == library.focused?.id {
-                                    library.launch(g)
+                                    sheet = .details(g.id)
                                 } else {
                                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { library.focusedID = g.id }
                                 }
@@ -326,23 +336,6 @@ struct ShelfTile: View {
     var body: some View {
         GameArt(game: game)
             .frame(width: size, height: size)
-            .overlay(alignment: .bottom) {
-                if focused {
-                    Text(game.displayName)
-                        .font(Theme.rounded(max(12, size * 0.075), .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, size * 0.08)
-                        .padding(.top, size * 0.16)
-                        .padding(.bottom, size * 0.07)
-                        .background(
-                            LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
-                        )
-                        .transition(.opacity)
-                }
-            }
             .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
@@ -389,7 +382,7 @@ struct ActionRow: View {
                 if let g = library.focused { library.launch(g) }
             } label: {
                 HStack(spacing: 8) {
-                    if controller.connected { ButtonGlyph(letter: "A", dark: true) } else { Image(systemName: "play.fill") }
+                    Image(systemName: "play.fill")
                     Text("Play")
                 }
                 .font(Theme.rounded(20, .bold))
@@ -404,7 +397,7 @@ struct ActionRow: View {
                 if let g = library.focused { sheet = .details(g.id) }
             } label: {
                 HStack(spacing: 8) {
-                    if controller.connected { ButtonGlyph(letter: "X", dark: false) } else { Image(systemName: "info.circle") }
+                    if controller.connected { ButtonGlyph(letter: "A", dark: false) } else { Image(systemName: "info.circle") }
                     Text("Details")
                 }
                 .font(Theme.rounded(18, .semibold))
