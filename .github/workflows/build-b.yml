@@ -165,6 +165,9 @@ jobs:
       - name: Fill-the-screen setting (zoom or stretch, any game)
         run: python3 self/.github/tools/fill.py "$RUNNER_TEMP/nx"   # DM_PICTURE_FILL, a launcher row in the Game section
 
+      - name: Full screen taller view (one Switch 2 build)
+        run: python3 self/.github/tools/tall.py "$RUNNER_TEMP/nx"   # DM_PICTURE_FILL=tall: camera, projection and HUD canvas stubs (state +0x810)
+
       - name: Selected shaders for the iPad
         if: ${{ inputs.shaders == 'selected' }}
         run: python3 self/.github/tools/seen_ios.py "$RUNNER_TEMP/nx"
