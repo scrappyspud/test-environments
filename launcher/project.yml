@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.3"
-    CURRENT_PROJECT_VERSION: "17"
+    MARKETING_VERSION: "0.3.4"
+    CURRENT_PROJECT_VERSION: "18"
 targets:
   Den:
     type: application

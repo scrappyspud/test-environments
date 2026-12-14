@@ -252,7 +252,7 @@ final class Library: ObservableObject {
         fetchingIDs.insert(id)
         defer { fetchingIDs.remove(id) }
         do {
-            let meta = try await GameInfoService.shared.lookup(titleID: g.titleID, name: g.name, region: region)
+            let meta = try await GameInfoService.shared.lookupAll(titleID: g.titleID, name: g.customName ?? g.name, region: region)
             if let meta {
                 update(id) { $0.meta = meta }
             } else {

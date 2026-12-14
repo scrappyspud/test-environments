@@ -103,4 +103,108 @@ final class GameInfoService {
         m.fetchedAt = Date()
         return m
     }
+
+    // MARK: fallbacks for games the list doesn't know (new Switch 2 games, for example)
+
+    /// The list first; for whatever it's missing, Nintendo's own European store search (by name, no
+    /// key), then the community nlib API (by title ID). Only the game's name or title ID is sent.
+    func lookupAll(titleID: String?, name: String, region: String) async throws -> GameMeta? {
+        var listError: Error?
+        var meta: GameMeta?
+        do { meta = try await lookup(titleID: titleID, name: name, region: region) } catch { listError = error }
+        if let m = meta, m.summary != nil, m.iconURL != nil, m.bannerURL != nil, !m.screenshots.isEmpty { return m }
+        let store = await nintendoStore(name: name)
+        let nl = await nlib(titleID: titleID)
+        let merged = Self.merge([meta, store, nl].compactMap { $0 })
+        if merged == nil, let listError { throw listError }
+        return merged
+    }
+
+    static func merge(_ metas: [GameMeta]) -> GameMeta? {
+        guard var out = metas.first else { return nil }
+        for m in metas.dropFirst() {
+            out.name = out.name ?? m.name
+            out.publisher = out.publisher ?? m.publisher
+            out.developer = out.developer ?? m.developer
+            out.summary = out.summary ?? m.summary
+            out.intro = out.intro ?? m.intro
+            out.releaseDate = out.releaseDate ?? m.releaseDate
+            out.iconURL = out.iconURL ?? m.iconURL
+            out.bannerURL = out.bannerURL ?? m.bannerURL
+            if out.screenshots.isEmpty { out.screenshots = m.screenshots }
+            if out.categories.isEmpty { out.categories = m.categories }
+            out.players = out.players ?? m.players
+        }
+        out.fetchedAt = Date()
+        return out
+    }
+
+    private static func fold(_ s: String) -> String {
+        s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+    }
+
+    private static func https(_ s: String?) -> String? {
+        guard let s, !s.isEmpty else { return nil }
+        return s.hasPrefix("//") ? "https:" + s : s
+    }
+
+    /// Nintendo's European store search (the one nintendo.com/en-gb uses). Gives the description,
+    /// square icon, wide banner, publisher and date; it has no screenshots.
+    func nintendoStore(name: String) async -> GameMeta? {
+        let q = name.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 3, q != "New game" else { return nil }
+        var c = URLComponents(string: "https://searching.nintendo-europe.com/en/select")!
+        c.queryItems = [URLQueryItem(name: "q", value: q), URLQueryItem(name: "fq", value: "type:GAME"),
+                        URLQueryItem(name: "rows", value: "10"), URLQueryItem(name: "wt", value: "json")]
+        guard let url = c.url,
+              let r = try? await URLSession.shared.data(from: url),
+              (r.1 as? HTTPURLResponse)?.statusCode == 200,
+              let root = try? JSONSerialization.jsonObject(with: r.0) as? [String: Any],
+              let docs = (root["response"] as? [String: Any])?["docs"] as? [[String: Any]] else { return nil }
+        let want = Self.fold(q)
+        func title(_ d: [String: Any]) -> String { Self.fold(d["title"] as? String ?? "") }
+        // the same name, else one that contains it (or is contained in it); never just the top hit
+        guard let d = docs.first(where: { title($0) == want })
+                ?? docs.first(where: { let t = title($0); !t.isEmpty && (t.contains(want) || want.contains(t)) })
+        else { return nil }
+        var m = GameMeta()
+        m.name = d["title"] as? String
+        m.summary = d["excerpt"] as? String
+        m.publisher = d["publisher"] as? String
+        m.iconURL = Self.https(d["image_url_sq_s"] as? String)
+        m.bannerURL = Self.https(d["image_url_h2x1_s"] as? String) ?? Self.https(d["image_url"] as? String)
+        m.categories = (d["pretty_game_categories_txt"] as? [String]) ?? []
+        m.players = d["players_to"] as? Int
+        if let iso = (d["dates_released_dts"] as? [String])?.first {
+            let digits = iso.prefix(10).replacingOccurrences(of: "-", with: "")
+            m.releaseDate = Int(digits)
+        }
+        m.fetchedAt = Date()
+        return m
+    }
+
+    /// nlib (api.nlib.cc), a free community game list looked up by title ID: description, icon,
+    /// banner and screenshots.
+    func nlib(titleID: String?) async -> GameMeta? {
+        guard let tid = titleID?.uppercased(), tid.count == 16,
+              let url = URL(string: "https://api.nlib.cc/nx/\(tid)?lang=en"),
+              let r = try? await URLSession.shared.data(from: url),
+              (r.1 as? HTTPURLResponse)?.statusCode == 200,
+              let o = try? JSONSerialization.jsonObject(with: r.0) as? [String: Any] else { return nil }
+        func str(_ k: String) -> String? { (o[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        var m = GameMeta()
+        m.name = str("name")
+        m.publisher = str("publisher")
+        m.developer = str("developer")
+        m.summary = str("description")
+        m.intro = str("intro")
+        if let r = str("releaseDate") { m.releaseDate = Int(r.prefix(10).replacingOccurrences(of: "-", with: "")) }
+        m.iconURL = str("icon")
+        m.bannerURL = str("banner")
+        m.screenshots = ((o["screens"] as? [String: Any])?["screenshots"] as? [String]) ?? []
+        m.categories = (o["category"] as? [String]) ?? []
+        m.players = o["numberOfPlayers"] as? Int
+        m.fetchedAt = Date()
+        return (m.name != nil || m.iconURL != nil) ? m : nil
+    }
 }
