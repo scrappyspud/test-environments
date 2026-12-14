@@ -162,6 +162,9 @@ jobs:
       - name: Lighter scenes (one Switch 2 build) and the memory census switch
         run: python3 self/.github/tools/lod_lite.py "$RUNNER_TEMP/nx"   # DM_LITE_LOD (0.6 unless set) for that build's LOD stubs; DM_CENSUS_SEC for any game
 
+      - name: Fill-the-screen setting (zoom or stretch, any game)
+        run: python3 self/.github/tools/fill.py "$RUNNER_TEMP/nx"   # DM_PICTURE_FILL, a launcher row in the Game section
+
       - name: Selected shaders for the iPad
         if: ${{ inputs.shaders == 'selected' }}
         run: python3 self/.github/tools/seen_ios.py "$RUNNER_TEMP/nx"
