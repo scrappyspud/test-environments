@@ -135,7 +135,9 @@ struct GameArt: View {
             Text(String(game.displayName.prefix(1)).uppercased())
                 .font(Theme.rounded(56, .heavy))
                 .foregroundStyle(Theme.ink.opacity(0.5))
-            if let url = game.meta?.iconURL {
+            if let url = game.customArtURL {
+                RemoteImage(url: url)
+            } else if let url = game.meta?.iconURL {
                 RemoteImage(url: url)
             } else if game.isShared, let icon = LCBridge.icon(for: game.id) {
                 Color.clear.overlay { Image(uiImage: icon).resizable().scaledToFill() }.clipped()

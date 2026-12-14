@@ -20,6 +20,7 @@ final class GameSettingsModel: ObservableObject {
     func giveBack(_ s: NXSetting) { config.values[s.env] = nil; save() }
     func setSkip(_ on: Bool) { config.skipScreen = on; save() }
     func resetAll() { config.values = [:]; save() }
+    func setExtra(_ text: String) { config.extra = text; save() }
     private func save() { error = GameConfig.write(config, for: game) }
 }
 
@@ -31,10 +32,13 @@ struct GameSettingsView: View {
     let game: Game
     @StateObject private var model: GameSettingsModel
     @State private var pad: String? = "skip"
+    @State private var extraText: String
 
     init(game: Game) {
         self.game = game
-        _model = StateObject(wrappedValue: GameSettingsModel(game: game))
+        let m = GameSettingsModel(game: game)
+        _model = StateObject(wrappedValue: m)
+        _extraText = State(initialValue: m.config.extra ?? "")
     }
 
     private var settings: [NXSetting] { model.settings }
@@ -71,6 +75,19 @@ struct GameSettingsView: View {
                                     .padRow(s.env, pad, controller)
                             }
                         }
+                    }
+
+                    Section {
+                        TextEditor(text: $extraText)
+                            .font(.footnote.monospaced())
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .frame(minHeight: 110)
+                        if extraText != (model.config.extra ?? "") {
+                            Button("Save these lines") { model.setExtra(extraText) }
+                        }
+                    } header: { Text("Extra lines in env.txt") } footer: {
+                        Text("The game's own env.txt lines, one KEY=VALUE per line (# starts a note). Den keeps them exactly as written. A setting Den sets above wins over the same key here. Applies from the next start.")
                     }
 
                     if !config.values.isEmpty {

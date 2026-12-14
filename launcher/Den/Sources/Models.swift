@@ -44,16 +44,25 @@ struct Game: Codable, Identifiable, Hashable {
     var fromDrive: Bool?
     /// Pinned games always sit first on the shelf.
     var pinned: Bool?
+    /// A picture you picked for games the online list doesn't know (file name in Documents/Art).
+    var customArt: String?
+
+    var customArtURL: String? {
+        guard let f = customArt else { return nil }
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Art/\(f)").absoluteString
+    }
 
     var displayName: String { customName ?? meta?.name ?? name }
 
     /// The main picture: the store banner, else the first screenshot.
-    var heroURL: String? { meta?.bannerURL ?? meta?.screenshots.first }
+    var heroURL: String? { customArtURL ?? meta?.bannerURL ?? meta?.screenshots.first }
 
     /// The home screen's slideshow: the banner first, then the screenshots.
     var heroSlides: [String] {
-        guard let m = meta else { return [] }
         var out: [String] = []
+        if let c = customArtURL { out.append(c) }
+        guard let m = meta else { return out }
         if let b = m.bannerURL { out.append(b) }
         out += m.screenshots.filter { $0 != m.bannerURL }
         return out

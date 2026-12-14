@@ -52,7 +52,11 @@ private struct NXSettingsFile: Decodable { let settings: [NXSetting] }
 struct DenGameConfig: Equatable, Codable {
     var skipScreen = false
     var values: [String: String] = [:]
-    var isEmpty: Bool { !skipScreen && values.isEmpty }
+    /// The game's own env.txt lines outside Den's block, kept as written. nil = leave the file's as they are.
+    var extra: String? = nil
+    var isEmpty: Bool {
+        !skipScreen && values.isEmpty && (extra ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 @MainActor
@@ -117,16 +121,20 @@ enum GameConfig {
         guard let url = envURL(game), let text = try? String(contentsOf: url, encoding: .utf8) else { return DenGameConfig() }
         var c = DenGameConfig()
         var inside = false
+        var others: [String] = []
         for raw in text.components(separatedBy: .newlines) {
             let ln = raw.trimmingCharacters(in: .whitespaces)
             if ln.hasPrefix("# Den: begin") { inside = true; continue }
             if ln == end { inside = false; continue }
+            if !inside { others.append(raw) }
             guard inside, !ln.hasPrefix("#"), let eq = ln.firstIndex(of: "="), eq != ln.startIndex else { continue }
             let k = String(ln[..<eq]), v = String(ln[ln.index(after: eq)...])
             if k == "DM_LAUNCHER" { c.skipScreen = v == "0" }
             else if k == "DM_EVENTS" { continue }
             else { c.values[k] = v }
         }
+        while others.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { others.removeLast() }
+        c.extra = others.joined(separator: "\n")
         return c
     }
 
@@ -143,6 +151,10 @@ enum GameConfig {
             if !inside { others.append(raw) }
         }
         while others.last?.isEmpty == true { others.removeLast() }
+        if let extra = c.extra {   // the lines as edited in Den
+            others = extra.components(separatedBy: .newlines)
+            while others.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { others.removeLast() }
+        }
         var lines: [String] = [begin]
         if c.skipScreen { lines.append("DM_LAUNCHER=0") }
         for k in c.values.keys.sorted() { lines.append("\(k)=\(c.values[k]!)") }

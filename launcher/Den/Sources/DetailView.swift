@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 struct DetailView: View {
     @EnvironmentObject var library: Library
@@ -16,6 +17,7 @@ struct DetailView: View {
     @State private var removeArmed = false
     @State private var showGameSettings = false
     @State private var shareURL: URL?
+    @State private var artItem: PhotosPickerItem?
     @State private var config = DenGameConfig()
     @State private var configError: String?
     @ObservedObject private var cloud = CloudSaves.shared
@@ -291,6 +293,26 @@ struct DetailView: View {
         .padding(.horizontal, 28)
     }
 
+    /// Saves a picked picture (downsized) as the game's art, or removes it.
+    private func setArt(_ img: UIImage?, for g: Game) {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Art", isDirectory: true)
+        if let old = g.customArt { try? FileManager.default.removeItem(at: dir.appendingPathComponent(old)) }
+        guard let img else { library.update(g.id) { $0.customArt = nil }; return }
+        let scale = min(1, 1600 / max(img.size.width, 1))
+        let size = CGSize(width: (img.size.width * scale).rounded(), height: (img.size.height * scale).rounded())
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let data = small.jpegData(compressionQuality: 0.85) else { return }
+        let name = "\(UUID().uuidString).jpg"
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            try data.write(to: dir.appendingPathComponent(name), options: .atomic)
+            library.update(g.id) { $0.customArt = name }
+        } catch {
+            configError = "Couldn't save the picture: \(error.localizedDescription)"
+        }
+    }
+
     private func shareLog(_ g: Game) {
         if let u = LogMirror.latest(g) { shareURL = u }
         else { configError = "No log yet. The game writes one the first time it runs." }
@@ -387,6 +409,24 @@ struct DetailView: View {
         Card {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Manage").font(Theme.rounded(20, .bold)).foregroundStyle(Theme.ink)
+                HStack(spacing: 10) {
+                    PhotosPicker(selection: $artItem, matching: .images) {
+                        Label(g.customArt == nil ? "Choose art" : "Change art", systemImage: "photo")
+                    }
+                    if g.customArt != nil {
+                        Button { setArt(nil, for: g) } label: { Label("Remove art", systemImage: "photo.badge.minus") }
+                    }
+                    Spacer()
+                }
+                .buttonStyle(.bordered)
+                .onChange(of: artItem) { _, item in
+                    guard let item else { return }
+                    Task {
+                        if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { setArt(img, for: g) }
+                        else { configError = "Couldn't read that picture." }
+                        artItem = nil
+                    }
+                }
                 HStack(spacing: 10) {
                     Button {
                         Task { await library.fetchInfo(for: g.id, force: true) }
