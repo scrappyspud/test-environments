@@ -187,7 +187,7 @@ final class GameInfoService {
         }
         // The search result has only a one-line blurb and no screenshots; the game's store page has both.
         if let path = d["url"] as? String, path.hasPrefix("/"),
-           let page = await storePage(URL(string: "https://www.nintendo.com" + path)) {
+           let page = await storePage(URL(string: "https://www.nintendo.com" + path), title: d["title"] as? String ?? q) {
             if let text = page.text {
                 m.intro = m.summary
                 m.summary = text
@@ -200,7 +200,7 @@ final class GameInfoService {
     }
 
     /// Reads a nintendo.com game page: its description paragraphs, its pictures and its hero image.
-    private func storePage(_ url: URL?) async -> (text: String?, shots: [String], hero: String?)? {
+    private func storePage(_ url: URL?, title: String) async -> (text: String?, shots: [String], hero: String?)? {
         guard let url, let r = try? await URLSession.shared.data(from: url),
               (r.1 as? HTTPURLResponse)?.statusCode == 200,
               let html = String(data: r.0, encoding: .utf8) else { return nil }
@@ -239,7 +239,15 @@ final class GameInfoService {
         }
         var unique: [String] = []
         for p in paras where !unique.contains(p) { unique.append(p) }
-        let text = unique.prefix(6).joined(separator: "\n\n")
+        // The page also carries other games' blurbs and social posts. The game's own description
+        // starts at the first paragraph that names the game; take the run of paragraphs from there,
+        // skipping anything that looks like a post (handles, hashtags, links).
+        let want = Self.fold(title)
+        var text = ""
+        if !want.isEmpty, let start = unique.firstIndex(where: { Self.fold($0).contains(want) }) {
+            let own = unique[start...].filter { p in !["@", "#", "http", "www."].contains(where: { p.contains($0) }) }
+            text = own.prefix(6).joined(separator: "\n\n")
+        }
         return (text.isEmpty ? nil : text, Array(shots.prefix(10)), hero)
     }
 
