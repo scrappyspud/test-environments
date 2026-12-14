@@ -175,15 +175,72 @@ final class GameInfoService {
         m.summary = d["excerpt"] as? String
         m.publisher = d["publisher"] as? String
         m.iconURL = Self.https(d["image_url_sq_s"] as? String)
-        m.bannerURL = Self.https(d["image_url_h2x1_s"] as? String) ?? Self.https(d["image_url"] as? String)
+        // newer (Switch 2) entries only carry the 16:9 picture
+        m.bannerURL = Self.https(d["image_url_h2x1_s"] as? String)
+            ?? Self.https(d["image_url_h16x9_s"] as? String)
+            ?? Self.https(d["image_url"] as? String)
         m.categories = (d["pretty_game_categories_txt"] as? [String]) ?? []
         m.players = d["players_to"] as? Int
         if let iso = (d["dates_released_dts"] as? [String])?.first {
             let digits = iso.prefix(10).replacingOccurrences(of: "-", with: "")
             m.releaseDate = Int(digits)
         }
+        // The search result has only a one-line blurb and no screenshots; the game's store page has both.
+        if let path = d["url"] as? String, path.hasPrefix("/"),
+           let page = await storePage(URL(string: "https://www.nintendo.com" + path)) {
+            if let text = page.text {
+                m.intro = m.summary
+                m.summary = text
+            }
+            if !page.shots.isEmpty { m.screenshots = page.shots }
+            if m.bannerURL == nil { m.bannerURL = page.hero }
+        }
         m.fetchedAt = Date()
         return m
+    }
+
+    /// Reads a nintendo.com game page: its description paragraphs, its pictures and its hero image.
+    private func storePage(_ url: URL?) async -> (text: String?, shots: [String], hero: String?)? {
+        guard let url, let r = try? await URLSession.shared.data(from: url),
+              (r.1 as? HTTPURLResponse)?.statusCode == 200,
+              let html = String(data: r.0, encoding: .utf8) else { return nil }
+        let ns = html as NSString
+        func matches(_ pattern: String) -> [String] {
+            guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators])
+            else { return [] }
+            return re.matches(in: html, range: NSRange(location: 0, length: ns.length)).map {
+                ns.substring(with: $0.range(at: $0.numberOfRanges > 1 ? 1 : 0))
+            }
+        }
+        // pictures: the game's own assets, without icons, character cut-outs, logos or site chrome
+        var seen = Set<String>(), shots: [String] = [], hero: String?
+        for raw in matches(#"((?:https://www\.nintendo\.com)?/eu/media/images/assets/[^"'\s,)?]+?\.(?:jpg|jpeg|png|webp))"#) {
+            let full = raw.hasPrefix("/") ? "https://www.nintendo.com" + raw : raw
+            let file = (full as NSString).lastPathComponent.lowercased()
+            if file.hasPrefix("16x9_") { hero = hero ?? full; continue }
+            let skip = ["icon_", "character_", "logo", "packshot", "boxart", "pegi", "gameshare", "amiibo"]
+            if skip.contains(where: { file.contains($0) }) { continue }
+            if seen.insert(file).inserted { shots.append(full) }
+        }
+        // description: the page's real paragraphs, not its menus, prices or legal lines
+        let junk = ["cookie", "©", "{{", "nintendo account", "pegi", "price", "my nintendo", "sign in",
+                    "terms", "privacy", "newsletter", "javascript"]
+        let paras = matches(#"<p[^>]*>(.*?)</p>"#).compactMap { p -> String? in
+            var t = p.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+            for (e, c) in [("&amp;", "&"), ("&nbsp;", " "), ("&#39;", "'"), ("&rsquo;", "\u{2019}"),
+                           ("&lsquo;", "\u{2018}"), ("&quot;", "\""), ("&ndash;", "\u{2013}"),
+                           ("&mdash;", "\u{2014}"), ("&eacute;", "\u{00E9}"), ("&hellip;", "\u{2026}")] {
+                t = t.replacingOccurrences(of: e, with: c)
+            }
+            t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+            let low = t.lowercased()
+            guard t.count >= 40, !junk.contains(where: { low.contains($0) }) else { return nil }
+            return t
+        }
+        var unique: [String] = []
+        for p in paras where !unique.contains(p) { unique.append(p) }
+        let text = unique.prefix(6).joined(separator: "\n\n")
+        return (text.isEmpty ? nil : text, Array(shots.prefix(10)), hero)
     }
 
     /// nlib (api.nlib.cc), a free community game list looked up by title ID: description, icon,
