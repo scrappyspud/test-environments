@@ -165,7 +165,10 @@ final class GameInfoService {
         func title(_ d: [String: Any]) -> String { Self.fold(d["title"] as? String ?? "") }
         // the same name, else one that contains it (or is contained in it); never just the top hit
         guard let d = docs.first(where: { title($0) == want })
-                ?? docs.first(where: { let t = title($0); !t.isEmpty && (t.contains(want) || want.contains(t)) })
+                ?? docs.first(where: { d in
+                    let t = title(d)
+                    return !t.isEmpty && (t.contains(want) || want.contains(t))
+                })
         else { return nil }
         var m = GameMeta()
         m.name = d["title"] as? String
