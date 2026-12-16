@@ -70,6 +70,11 @@ on:
         type: choice
         options: [full, selected]
         default: full
+      shaders_on_drive:
+        description: "Leave the shader file (the app's biggest) out of the IPA and put it in the game data as msl/, to copy next to RomFS.img on the Game Drive (needs romfs_mode separate)"
+        required: false
+        type: boolean
+        default: false
       allow_other_metal:
         description: "Allow a Metal compiler other than Xcode 27.2 if the runner lacks it (shaders may render wrong)"
         required: true
@@ -350,12 +355,28 @@ jobs:
           set +e -uo pipefail
           [ -n "${PW:-}" ] || { echo "::error::Add the ARTIFACT_PASSWORD secret"; exit 1; }
           S="$RUNNER_TEMP/stage"; mkdir -p "$S"
+          R="$(find "${GAME_DIR:-/nonexistent}" -path '*/extract/*' -name 'RomFS.img' -print -quit 2>/dev/null)"
+          # shaders_on_drive: the shader library image leaves the IPA for the game data (msl/, beside RomFS.img on the Game Drive). The IPA keeps
+          # its size in msl.size, and the app (drive.py) takes the drive's copy only when the size matches. Names are never printed.
+          M=""
+          if [ "${{ inputs.shaders_on_drive }}" = "true" ] && [ "${{ inputs.romfs_mode }}" = "separate" ] && [ -n "$R" ]; then
+            for ipa in "$RUNNER_TEMP"/out/*.ipa; do
+              E="$(unzip -Z1 "$ipa" 2>/dev/null | grep -E '^Payload/[^/]+\.app/msl/b-[0-9a-f]+\.img$' | head -n 1)"
+              [ -n "$E" ] || { echo "::warning::shaders_on_drive: this IPA has no single shader file (a multi-program game, or shader files): left as it is"; continue; }
+              M="$RUNNER_TEMP/rid/msl"; mkdir -p "$M"
+              unzip -p "$ipa" "$E" > "$M/$(basename "$E")" || { echo "::error::shaders_on_drive: could not take the shader file out"; M=""; break; }
+              Z="$(stat -f%z "$M/$(basename "$E")")"
+              A="$RUNNER_TEMP/sz/$(dirname "$(dirname "$E")")"; mkdir -p "$A"; printf '%s' "$Z" > "$A/msl.size"
+              zip -q -d "$ipa" "$E" && (cd "$RUNNER_TEMP/sz" && zip -q -0 "$ipa" "$(dirname "$(dirname "$E")")/msl.size") \
+                || echo "::error::shaders_on_drive: could not rewrite the IPA (it may still hold the shader file)"
+              echo "shaders on the Game Drive: $(( Z / 1048576 )) MiB moved from the IPA to the game data (msl folder); IPA now $(du -h "$ipa" | cut -f1)"
+            done
+          fi
           cp "$RUNNER_TEMP/build.log" "$S/" 2>/dev/null
           cp "$RUNNER_TEMP"/out/*.ipa "$S/" 2>/dev/null
           find "${GAME_DIR:-/nonexistent}" -maxdepth 3 -name 'survey*' -size -20M -exec cp {} "$S/" \; 2>/dev/null
           ls -lh "$S"
           7zz a -p"$PW" -mhe=on -mx=1 "$RUNNER_TEMP/results.7z" "$S/." >/dev/null
-          R="$(find "${GAME_DIR:-/nonexistent}" -path '*/extract/*' -name 'RomFS.img' -print -quit 2>/dev/null)"
           if [ "${{ inputs.romfs_mode }}" = "separate" ] && [ -n "$R" ]; then
             echo "game image: $(du -h "$R" | cut -f1)"
             # the build's romfs.id goes beside the image: keep both in one folder on the Game Drive, and Den
@@ -366,7 +387,7 @@ jobs:
             done
             [ -n "$F" ] && echo "game drive ID file: included" || echo "game drive ID file: not in this build"
             # stored, not compressed (the image is already packed); 1.9 GB volumes for easier downloads
-            7zz a -p"$PW" -mhe=on -mx=0 -v1900m "$RUNNER_TEMP/data.7z" "$R" ${F:+"$F"} >/dev/null
+            7zz a -p"$PW" -mhe=on -mx=0 -v1900m "$RUNNER_TEMP/data.7z" "$R" ${F:+"$F"} ${M:+"$M"} >/dev/null
             ls -lh "$RUNNER_TEMP"/data.7z.*
           fi
           rm -rf "$RUNNER_TEMP/keys"
@@ -393,4 +414,4 @@ jobs:
 
       - name: Clean up
         if: always()
-        run: rm -rf "$RUNNER_TEMP/work" "$RUNNER_TEMP/stage" "$RUNNER_TEMP/keys" "$RUNNER_TEMP/rid" "$RUNNER_TEMP"/*.7z*
+        run: rm -rf "$RUNNER_TEMP/work" "$RUNNER_TEMP/stage" "$RUNNER_TEMP/keys" "$RUNNER_TEMP/rid" "$RUNNER_TEMP/sz" "$RUNNER_TEMP"/*.7z*
