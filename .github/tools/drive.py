@@ -15,8 +15,11 @@ NSString *dm_game_drive_path(BOOL *stale);   // the folder, its scope held for t
 BOOL dm_store_game_drive(NSURL *url);        // keep the folder the player just picked
 void dm_clear_game_drive(void);
 int dm_game_drive_set(void);                 // a folder was picked (resolving or not)
+void dm_drive_shaders(NSString *folder);     // use <folder>/msl/b-<chain>.img as the shader library when it is this build's (DM_MSL_DIR)
 ''')
 
+import re
+chain = re.search(r'#define DMSH_CHAIN "([0-9a-f]+)"', open(os.path.join(root, 'dm/gfx/nvn/dmsh_chain.h')).read()).group(1)   # the shader library this build makes: b-<chain>.img
 open(os.path.join(S, 'GameDrive.m'), 'w').write(r'''// See GameDrive.h. Modelled on CloudSaves.m.
 #import "GameDrive.h"
 static NSString *const kGameDrive = @"gameDriveBookmark";
@@ -55,7 +58,30 @@ BOOL dm_store_game_drive(NSURL *url) {
     return YES;
 }
 void dm_clear_game_drive(void) { [NSUserDefaults.standardUserDefaults removeObjectForKey:kGameDrive]; [NSUserDefaults.standardUserDefaults synchronize]; }
-''')
+// Shaders on the game drive: the shader library image (msl/b-<chain>.img, the biggest file in the app) can sit in the game's drive folder, in msl/ beside RomFS.img.
+// It is used when its size matches the app's own copy, or, in a build that left the image out (build-b's shaders_on_drive), the size the build wrote to msl.size.
+// An env file's DM_MSL_DIR still wins. Without the drive's copy the app's own is used as before.
+static NSString *const kShaderImage = @"b-@CHAIN@.img";
+void dm_drive_shaders(NSString *folder) {
+    if (getenv("DM_MSL_DIR")) { fprintf(stderr, "boot: shader library: DM_MSL_DIR comes from an env file; the game drive's copy is not looked for\n"); return; }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *dir = [folder stringByAppendingPathComponent:@"msl"], *img = [dir stringByAppendingPathComponent:kShaderImage];
+    NSString *res = NSBundle.mainBundle.resourcePath;
+    NSDictionary *own = [fm attributesOfItemAtPath:[[res stringByAppendingPathComponent:@"msl"] stringByAppendingPathComponent:kShaderImage] error:nil];
+    NSDictionary *got = [fm attributesOfItemAtPath:img error:nil];
+    if (!got) {
+        NSArray *other = [[fm contentsOfDirectoryAtPath:dir error:nil] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF ENDSWITH '.img'"]];
+        if (other.count) fprintf(stderr, "[RED] boot: the game drive's msl folder holds another build's shader file (this build wants %s)%s\n", kShaderImage.UTF8String, own ? "; using the app's own" : "");
+        else if (!own) fprintf(stderr, "[RED] boot: this build keeps its shaders on the game drive, but %s is not there: copy the msl folder from the game data next to RomFS.img\n", img.UTF8String);
+        return;
+    }
+    NSString *sz = [NSString stringWithContentsOfFile:[res stringByAppendingPathComponent:@"msl.size"] encoding:NSUTF8StringEncoding error:nil];
+    unsigned long long want = own ? own.fileSize : (sz ? strtoull(sz.UTF8String, NULL, 10) : 0);
+    if (want && want != got.fileSize) { fprintf(stderr, "[RED] boot: the game drive's shader file is %llu bytes, this build's is %llu: not used%s\n", got.fileSize, want, own ? " (the app's own is)" : ""); return; }
+    setenv("DM_MSL_DIR", dir.fileSystemRepresentation, 1);
+    fprintf(stderr, "boot: shader library from the game drive (%.1f MiB)%s\n", got.fileSize / 1048576.0, own ? "; the app still has its own copy, which can be deleted to save space" : "");
+}
+'''.replace('@CHAIN@', chain))
 
 # main.m: look on the game drive first
 p = os.path.join(S, 'main.m'); s = open(p).read()
@@ -68,7 +94,7 @@ assert s.count(a) == 1, 'romfs_locate moved upstream'
 s = s.replace(a, '''    {   // drive.py: the game drive (GameDrive.m) first, when a folder was picked and the drive is plugged in
         BOOL stale = NO; NSString *gd = dm_game_drive_path(&stale);
         if (gd) {
-            for (NSString *img in romfs_document_images(gd)) if (romfs_image_complete(img) && romfs_identity_accepts(img)) { fprintf(stderr, "boot: game files from the game drive\\n"); return img; }
+            for (NSString *img in romfs_document_images(gd)) if (romfs_image_complete(img) && romfs_identity_accepts(img)) { fprintf(stderr, "boot: game files from the game drive\\n"); if (!prog) dm_drive_shaders(gd); return img; }
             fprintf(stderr, "boot: the game drive folder has no usable RomFS.img (another game's, or still copying); looking in Documents\\n");
         } else if (dm_game_drive_set()) fprintf(stderr, "boot: game drive not reachable (unplugged?); looking in Documents\\n");
     }
