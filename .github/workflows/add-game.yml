@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-26   # the image the last builds (#55-#58) ran on
     timeout-minutes: 360
     env:
       P: ${{ inputs.slot == '1' && 'B' || format('B{0}', inputs.slot) }}
