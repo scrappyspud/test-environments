@@ -140,7 +140,7 @@ jobs:
       - name: Game-specific extras (only touch the games they were made for)
         continue-on-error: true
         run: |
-          for t in rscale lod_lite tall shape; do python3 self/.github/tools/$t.py "$RUNNER_TEMP/nx" || echo "::warning::$t skipped"; done
+          for t in rscale lod_lite tall shape view_shape; do python3 self/.github/tools/$t.py "$RUNNER_TEMP/nx" || echo "::warning::$t skipped"; done
 
       - name: Selected shaders for the iPad
         if: ${{ inputs.shaders == 'selected' }}
