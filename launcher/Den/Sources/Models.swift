@@ -46,6 +46,13 @@ struct Game: Codable, Identifiable, Hashable {
     var pinned: Bool?
     /// A picture you picked for games the online list doesn't know (file name in Documents/Art).
     var customArt: String?
+    /// App Store games (native apps, not in LiveContainer): the Shortcuts shortcut that opens the game.
+    var shortcut: String?
+    /// App Store games: the app's store number (from its App Store link), for art and details.
+    var storeID: String?
+
+    /// A native app from the App Store, opened through a shortcut instead of LiveContainer.
+    var isStoreApp: Bool { shortcut != nil }
 
     var customArtURL: String? {
         guard let f = customArt else { return nil }
@@ -213,6 +220,31 @@ final class Library: ObservableObject {
         add(folder: folder, bundleID: b, name: n.isEmpty ? b : n, titleID: tid, shared: false)
     }
 
+    /// Adds an App Store game. It opens through a shortcut (one "Open App" action) and has no
+    /// LiveContainer folder, so its id is "appstore.<number or name>".
+    func addStoreApp(name raw: String, shortcut rawShortcut: String, storeLink: String) {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shortcut = rawShortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !shortcut.isEmpty else { return }
+        let sid = AppStoreInfo.storeID(from: storeLink)
+        let slug = name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+        let id = "appstore." + (sid ?? (slug.isEmpty ? UUID().uuidString : slug))
+        if let i = games.firstIndex(where: { $0.id == id }) {
+            games[i].shortcut = shortcut
+            games[i].customName = name
+            save()
+            return
+        }
+        var g = Game(id: id, bundleID: "", name: name, titleID: nil)
+        g.shortcut = shortcut
+        g.storeID = sid
+        g.needsDrive = false
+        games.append(g)
+        focusedID = g.id
+        save()
+        Task { await fetchInfo(for: g.id) }
+    }
+
     func remove(_ id: String) {
         games.removeAll { $0.id == id }
         if focusedID == id { focusedID = games.first?.id }
@@ -251,6 +283,23 @@ final class Library: ObservableObject {
         if g.meta != nil && !force { return }
         fetchingIDs.insert(id)
         defer { fetchingIDs.remove(id) }
+        if g.isStoreApp {
+            let found = await AppStoreInfo.lookup(storeID: g.storeID, name: g.customName ?? g.name)
+            // the App Store has the icon and screenshots; Nintendo's store adds a wide banner when the game is on Switch too
+            var switchSide: GameMeta?
+            if found.meta?.bannerURL == nil { switchSide = await GameInfoService.shared.nintendoStore(name: g.customName ?? g.name) }
+            var banner = GameMeta()
+            banner.bannerURL = switchSide?.bannerURL
+            if let meta = GameInfoService.merge([found.meta, banner].compactMap { $0 }), found.meta != nil {
+                update(id) {
+                    $0.meta = meta
+                    if $0.storeID == nil { $0.storeID = found.storeID }
+                }
+            } else {
+                lastMessage = "No App Store details found for \(g.displayName). Check its name, or paste its App Store link in Details."
+            }
+            return
+        }
         do {
             let meta = try await GameInfoService.shared.lookupAll(titleID: g.titleID, name: g.customName ?? g.name, region: region)
             if let meta {
@@ -323,6 +372,7 @@ final class Library: ObservableObject {
             return false
         }
         UISound.launch.play()
+        if game.isStoreApp { return launchStoreApp(game) }
         guard let url = LCBridge.launchURL(folder: game.id, scheme: lcScheme) else { return false }
         let pending = PendingLaunch(gameID: game.id, start: Date())
         if let d = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(d, forKey: pendingKey) }
@@ -336,8 +386,38 @@ final class Library: ObservableObject {
         return true
     }
 
+    /// App Store games: Den runs the game's shortcut, whose one "Open App" action opens the game.
+    private func launchStoreApp(_ game: Game) -> Bool {
+        guard let name = game.shortcut else { return false }
+        var c = URLComponents()
+        c.scheme = "shortcuts"
+        c.host = "run-shortcut"
+        c.queryItems = [URLQueryItem(name: "name", value: name)]
+        guard let url = c.url else { return false }
+        let pending = PendingLaunch(gameID: game.id, start: Date())
+        if let d = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(d, forKey: pendingKey) }
+        UIApplication.shared.open(url, options: [:]) { [weak self] ok in
+            guard !ok else { return }
+            Task { @MainActor in
+                UserDefaults.standard.removeObject(forKey: self?.pendingKey ?? "den.pending")
+                self?.lastMessage = "Shortcuts didn't open. Check the shortcut name in \(game.displayName)'s Details."
+            }
+        }
+        return true
+    }
+
     /// Called when Den comes back to the front (or starts cold): the game session ends now.
     func closePendingSession(now: Date = Date()) {
+        // sessions the "Start play session" action finished while Den was closed
+        let queued = AutoStop.takeQueued().filter { $0.duration >= minSession }
+        if !queued.isEmpty {
+            sessions += queued.map { s in
+                var s = s
+                if s.duration > maxSession { s.end = s.start.addingTimeInterval(maxSession) }
+                return s
+            }
+            save()
+        }
         guard let d = UserDefaults.standard.data(forKey: pendingKey),
               let p = try? JSONDecoder().decode(PendingLaunch.self, from: d) else { return }
         // a game started a moment ago (Den is still handing over to LiveContainer): not over yet

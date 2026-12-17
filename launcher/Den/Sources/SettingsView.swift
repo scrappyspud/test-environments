@@ -70,6 +70,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    LabeledContent("Last auto-start", value: AutoStop.lastStart.map { Stats.relative($0) } ?? "Never yet")
+                    Text("1. In Shortcuts, Automation, tap +, pick App and choose the game. Tick \"Is Opened\" only, pick \"Run Immediately\", tap Next, then New Blank Automation, add \"Start play session\" (search Den) and tap Done. If you have more than one App Store game in Den, type the game's name in the action's Game box.\n2. Make a second automation for the same game with \"Is Closed\" only and the action \"End play session\".")
+                        .font(.footnote)
+                } header: { Text("App Store games playtime") } footer: {
+                    Text("With both set up, every session counts, even when you open the game from the Home Screen instead of Den.")
+                }
+
+                Section {
                     LabeledContent("Status", value: groupStatus)
                     Picker("Open games with", selection: $lcScheme) {
                         Text("LiveContainer").tag("livecontainer")
@@ -238,6 +246,9 @@ struct AddGameView: View {
     @State private var shared: [SharedApp] = []
     @State private var bundleID = ""
     @State private var name = ""
+    @State private var storeName = ""
+    @State private var storeShortcut = ""
+    @State private var storeLink = ""
 
     var body: some View {
         NavigationStack {
@@ -295,6 +306,27 @@ struct AddGameView: View {
                     .disabled(bundleID.trimmingCharacters(in: .whitespaces).isEmpty)
                 } header: { Text("Add without moving the game") } footer: {
                     Text("Your games can stay where they are. In LiveContainer, open the game's settings and copy its Bundle Identifier (the top row), then paste it here.")
+                }
+
+                Section {
+                    TextField("Game name", text: $storeName)
+                    TextField("Shortcut name", text: $storeShortcut)
+                        .autocorrectionDisabled()
+                    HStack {
+                        TextField("App Store link (optional)", text: $storeLink)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Paste") { storeLink = UIPasteboard.general.string ?? storeLink }
+                    }
+                    Button("Add to shelf") {
+                        library.addStoreApp(name: storeName, shortcut: storeShortcut, storeLink: storeLink)
+                        storeName = ""; storeShortcut = ""; storeLink = ""
+                        dismiss()
+                    }
+                    .disabled(storeName.trimmingCharacters(in: .whitespaces).isEmpty
+                              || storeShortcut.trimmingCharacters(in: .whitespaces).isEmpty)
+                } header: { Text("App Store game") } footer: {
+                    Text("For games installed from the App Store. In the Shortcuts app, make a shortcut with one action, Open App, set to the game, and type its exact name here. Den plays the game by running that shortcut. The App Store link (Share, then Copy Link on the game's store page) makes the art match exactly; without it, Den searches by name.")
                 }
             }
             .navigationTitle("Add a game")

@@ -12,6 +12,8 @@ struct DetailView: View {
     @Binding var sheet: DenSheet?
     @State private var editingID = ""
     @State private var editingName = ""
+    @State private var editingShortcut = ""
+    @State private var editingLink = ""
     @State private var showEdit = false
     @State private var pad: String? = "play"     // what the controller has selected
     @State private var removeArmed = false
@@ -30,8 +32,10 @@ struct DetailView: View {
                         VStack(alignment: .leading, spacing: 22) {
                             banner(game).id("top")
                             header(game)
-                            driveCard(game)
-                            gameCard(game)
+                            if !game.isStoreApp {
+                                driveCard(game)
+                                gameCard(game)
+                            }
                             yourTime(game)
                             about(game)
                             screenshots(game)
@@ -338,6 +342,7 @@ struct DetailView: View {
 
     /// Everything the controller can select on this page, top to bottom.
     private func padItems(_ g: Game) -> [String] {
+        if g.isStoreApp { return ["play", "refresh", "pin", "remove"] }
         var items = ["play", "needsDrive"]
         if drive.isConnected {
             items.append("link")
@@ -435,8 +440,10 @@ struct DetailView: View {
                     Button {
                         editingID = g.titleID ?? ""
                         editingName = g.customName ?? ""
+                        editingShortcut = g.shortcut ?? ""
+                        editingLink = g.storeID ?? ""
                         showEdit = true
-                    } label: { Label("Edit name or title ID", systemImage: "pencil") }
+                    } label: { Label(g.isStoreApp ? "Edit name or shortcut" : "Edit name or title ID", systemImage: "pencil") }
                     Spacer()
                     Button { library.togglePin(g.id) } label: {
                         Label(g.pinned == true ? "Unpin" : "Pin to the front", systemImage: g.pinned == true ? "pin.slash" : "pin")
@@ -448,12 +455,17 @@ struct DetailView: View {
                     .padRing(ring("remove"), cornerRadius: 10).id("remove")
                 }
                 .buttonStyle(.bordered)
-                Text("LiveContainer folder: \(g.id)\(g.isShared ? "  ·  shared" : "")")
+                Text(whereLine(g))
                     .font(.footnote.monospaced()).foregroundStyle(Theme.inkSoft)
                     .textSelection(.enabled)
             }
         }
         .padding(.horizontal, 28)
+    }
+
+    private func whereLine(_ g: Game) -> String {
+        if g.isStoreApp { return "App Store game  ·  opens with the shortcut \"\(g.shortcut ?? "")\"" }
+        return "LiveContainer folder: \(g.id)\(g.isShared ? "  ·  shared" : "")"
     }
 
     private func editSheet(_ g: Game) -> some View {
@@ -462,13 +474,29 @@ struct DetailView: View {
                 Section("Name on the shelf") {
                     TextField("Leave empty to use the fetched name", text: $editingName)
                 }
-                Section {
-                    TextField("16 characters, e.g. 0100ABCD12345000", text: $editingID)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
-                } header: { Text("Title ID") } footer: {
-                    Text("Used only to look up art and details on this iPad.")
+                if g.isStoreApp {
+                    Section {
+                        TextField("Shortcut name", text: $editingShortcut)
+                            .autocorrectionDisabled()
+                    } header: { Text("Shortcut") } footer: {
+                        Text("The shortcut (one Open App action) that opens the game.")
+                    }
+                    Section {
+                        TextField("App Store link or number", text: $editingLink)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    } header: { Text("App Store link") } footer: {
+                        Text("Used only to look up art and details on this iPad. Leave empty to search by name.")
+                    }
+                } else {
+                    Section {
+                        TextField("16 characters, e.g. 0100ABCD12345000", text: $editingID)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .font(.body.monospaced())
+                    } header: { Text("Title ID") } footer: {
+                        Text("Used only to look up art and details on this iPad.")
+                    }
                 }
             }
             .navigationTitle("Edit")
@@ -478,9 +506,16 @@ struct DetailView: View {
                     Button("Save") {
                         let id = editingID.trimmingCharacters(in: .whitespaces).uppercased()
                         let name = editingName.trimmingCharacters(in: .whitespaces)
+                        let shortcut = editingShortcut.trimmingCharacters(in: .whitespaces)
+                        let link = editingLink
                         library.update(g.id) {
-                            $0.titleID = id.isEmpty ? nil : id
                             $0.customName = name.isEmpty ? nil : name
+                            if $0.isStoreApp {
+                                if !shortcut.isEmpty { $0.shortcut = shortcut }
+                                $0.storeID = AppStoreInfo.storeID(from: link)
+                            } else {
+                                $0.titleID = id.isEmpty ? nil : id
+                            }
                         }
                         showEdit = false
                         Task { await library.fetchInfo(for: g.id, force: true) }

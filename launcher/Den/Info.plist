@@ -40,6 +40,7 @@
 		<string>livecontainer</string>
 		<string>livecontainer2</string>
 		<string>livecontainer3</string>
+		<string>shortcuts</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
