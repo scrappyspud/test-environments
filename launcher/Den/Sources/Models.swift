@@ -50,6 +50,10 @@ struct Game: Codable, Identifiable, Hashable {
     var shortcut: String?
     /// App Store games: the app's store number (from its App Store link), for art and details.
     var storeID: String?
+    /// Link tiles: where art and details come from ("appstore", "psp" or "other"; nil = App Store).
+    var infoKind: String?
+
+    var linkKind: OtherGameInfo.Kind { infoKind.flatMap(OtherGameInfo.Kind.init(rawValue:)) ?? .appStore }
 
     /// A native app from the App Store, opened through a shortcut instead of LiveContainer.
     var isStoreApp: Bool { shortcut != nil }
@@ -222,22 +226,24 @@ final class Library: ObservableObject {
 
     /// Adds an App Store game. It opens through a shortcut (one "Open App" action) and has no
     /// LiveContainer folder, so its id is "appstore.<number or name>".
-    func addStoreApp(name raw: String, shortcut rawShortcut: String, storeLink: String) {
+    func addStoreApp(name raw: String, shortcut rawShortcut: String, storeLink: String, kind: OtherGameInfo.Kind = .appStore) {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let shortcut = rawShortcut.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !shortcut.isEmpty else { return }
-        let sid = AppStoreInfo.storeID(from: storeLink)
+        let sid = kind == .appStore ? AppStoreInfo.storeID(from: storeLink) : nil
         let slug = name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
         let id = "appstore." + (sid ?? (slug.isEmpty ? UUID().uuidString : slug))
         if let i = games.firstIndex(where: { $0.id == id }) {
             games[i].shortcut = shortcut
             games[i].customName = name
+            games[i].infoKind = kind.rawValue
             save()
             return
         }
         var g = Game(id: id, bundleID: "", name: name, titleID: nil)
         g.shortcut = shortcut
         g.storeID = sid
+        g.infoKind = kind.rawValue
         g.needsDrive = false
         games.append(g)
         focusedID = g.id
@@ -283,6 +289,14 @@ final class Library: ObservableObject {
         if g.meta != nil && !force { return }
         fetchingIDs.insert(id)
         defer { fetchingIDs.remove(id) }
+        if g.isStoreApp && g.linkKind != .appStore {
+            if let meta = await OtherGameInfo.lookup(name: g.customName ?? g.name, kind: g.linkKind) {
+                update(id) { $0.meta = meta }
+            } else {
+                lastMessage = "No details found for \(g.displayName). Check its name in Details (the game's full English title works best), or choose art from Photos."
+            }
+            return
+        }
         if g.isStoreApp {
             let found = await AppStoreInfo.lookup(storeID: g.storeID, name: g.customName ?? g.name)
             // the App Store has the icon and screenshots; Nintendo's store adds a wide banner when the game is on Switch too
@@ -386,21 +400,33 @@ final class Library: ObservableObject {
         return true
     }
 
-    /// App Store games: Den runs the game's shortcut, whose one "Open App" action opens the game.
+    /// Link tiles: a link (such as an emulator's deep link) opens straight away; a shortcut name is run
+    /// through Shortcuts (one "Open App" action that opens the game).
     private func launchStoreApp(_ game: Game) -> Bool {
         guard let name = game.shortcut else { return false }
-        var c = URLComponents()
-        c.scheme = "shortcuts"
-        c.host = "run-shortcut"
-        c.queryItems = [URLQueryItem(name: "name", value: name)]
-        guard let url = c.url else { return false }
+        let url: URL?
+        if name.contains("://") {
+            url = URL(string: name) ?? URL(string: name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+        } else {
+            var c = URLComponents()
+            c.scheme = "shortcuts"
+            c.host = "run-shortcut"
+            c.queryItems = [URLQueryItem(name: "name", value: name)]
+            url = c.url
+        }
+        guard let url else {
+            lastMessage = "That link doesn't look right. Check it in \(game.displayName)'s Details."
+            return false
+        }
         let pending = PendingLaunch(gameID: game.id, start: Date())
         if let d = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(d, forKey: pendingKey) }
         UIApplication.shared.open(url, options: [:]) { [weak self] ok in
             guard !ok else { return }
             Task { @MainActor in
                 UserDefaults.standard.removeObject(forKey: self?.pendingKey ?? "den.pending")
-                self?.lastMessage = "Shortcuts didn't open. Check the shortcut name in \(game.displayName)'s Details."
+                self?.lastMessage = name.contains("://")
+                    ? "Nothing opened that link. Is its app installed? Check the link in \(game.displayName)'s Details."
+                    : "Shortcuts didn't open. Check the shortcut name in \(game.displayName)'s Details."
             }
         }
         return true

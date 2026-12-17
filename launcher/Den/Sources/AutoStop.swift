@@ -76,8 +76,14 @@ enum AutoStop {
             return store.isEmpty ? "No App Store games in Den yet." : "Which game? Type its name in the action's Game box."
         }
         if let data = d.data(forKey: pendingKey), let p = try? JSONDecoder().decode(PendingLaunch.self, from: data) {
-            // started from Den a moment ago (Den opened it through Shortcuts): keep that start
-            if p.gameID == game.id && p.end == nil { return "Clock already running for \(game.displayName)." }
+            // started from Den a moment ago (Den opened it): keep that start. Several games can share one
+            // app (PSP games in PPSSPP), so a game Den just started wins over the name typed in the action.
+            if p.end == nil {
+                if p.gameID == game.id { return "Clock already running for \(game.displayName)." }
+                if now.timeIntervalSince(p.start) < 180, store.contains(where: { $0.id == p.gameID }) {
+                    return "Clock already running for the game you started in Den."
+                }
+            }
             // another game's session that Den hasn't filed yet: keep it for Den
             let stop = min(p.end ?? now, now)
             if stop > p.start { queue(PlaySession(gameID: p.gameID, start: p.start, end: stop)) }

@@ -14,6 +14,7 @@ struct DetailView: View {
     @State private var editingName = ""
     @State private var editingShortcut = ""
     @State private var editingLink = ""
+    @State private var editingKind: OtherGameInfo.Kind = .appStore
     @State private var showEdit = false
     @State private var pad: String? = "play"     // what the controller has selected
     @State private var removeArmed = false
@@ -442,6 +443,7 @@ struct DetailView: View {
                         editingName = g.customName ?? ""
                         editingShortcut = g.shortcut ?? ""
                         editingLink = g.storeID ?? ""
+                        editingKind = g.linkKind
                         showEdit = true
                     } label: { Label(g.isStoreApp ? "Edit name or shortcut" : "Edit name or title ID", systemImage: "pencil") }
                     Spacer()
@@ -464,7 +466,10 @@ struct DetailView: View {
     }
 
     private func whereLine(_ g: Game) -> String {
-        if g.isStoreApp { return "App Store game  ·  opens with the shortcut \"\(g.shortcut ?? "")\"" }
+        if g.isStoreApp {
+            let s = g.shortcut ?? ""
+            return "\(g.linkKind.label)  ·  opens with " + (s.contains("://") ? "the link \(s)" : "the shortcut \"\(s)\"")
+        }
         return "LiveContainer folder: \(g.id)\(g.isShared ? "  ·  shared" : "")"
     }
 
@@ -476,17 +481,23 @@ struct DetailView: View {
                 }
                 if g.isStoreApp {
                     Section {
-                        TextField("Shortcut name", text: $editingShortcut)
-                            .autocorrectionDisabled()
-                    } header: { Text("Shortcut") } footer: {
-                        Text("The shortcut (one Open App action) that opens the game.")
-                    }
-                    Section {
-                        TextField("App Store link or number", text: $editingLink)
+                        TextField("Shortcut name or link", text: $editingShortcut)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                    } header: { Text("App Store link") } footer: {
-                        Text("Used only to look up art and details on this iPad. Leave empty to search by name.")
+                    } header: { Text("Opens with") } footer: {
+                        Text("A link that opens the game, or the name of a shortcut (one Open App action) that opens it.")
+                    }
+                    Section {
+                        Picker("Kind", selection: $editingKind) {
+                            ForEach(OtherGameInfo.Kind.allCases) { Text($0.label).tag($0) }
+                        }
+                        if editingKind == .appStore {
+                            TextField("App Store link or number", text: $editingLink)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+                    } header: { Text("Art and details") } footer: {
+                        Text("Used only to look up art and details on this iPad. For PSP and other games, the name above is what Den searches for.")
                     }
                 } else {
                     Section {
@@ -512,7 +523,8 @@ struct DetailView: View {
                             $0.customName = name.isEmpty ? nil : name
                             if $0.isStoreApp {
                                 if !shortcut.isEmpty { $0.shortcut = shortcut }
-                                $0.storeID = AppStoreInfo.storeID(from: link)
+                                $0.infoKind = editingKind.rawValue
+                                $0.storeID = editingKind == .appStore ? AppStoreInfo.storeID(from: link) : nil
                             } else {
                                 $0.titleID = id.isEmpty ? nil : id
                             }
