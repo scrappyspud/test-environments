@@ -75,6 +75,10 @@ struct RomfsID: Hashable {
 
 /// A game data file found on the drive.
 struct DriveImage: Identifiable, Hashable {
+    /// Emulator game files (PSP and others). They have no index to hash, so Den holds them to their size.
+    static let otherExtensions: Set<String> = ["iso", "cso", "zso", "pbp", "chd"]
+    var isRomfs: Bool { (path as NSString).pathExtension.lowercased() == "img" }
+
     var id: String { path }
     var path: String            // relative to the picked folder
     var size: Int64
@@ -250,7 +254,7 @@ final class GameDrive: ObservableObject {
         if name != folderName { folderName = name }
     }
 
-    /// Data files (*.img) in the folder and up to two folders down, with the romfs.id beside each.
+    /// Data files (*.img, plus emulator game files) in the folder and up to two folders down, with the romfs.id beside each.
     private func scanImages(in root: URL) -> [DriveImage] {
         let fm = FileManager.default
         var out: [DriveImage] = []
@@ -259,11 +263,13 @@ final class GameDrive: ObservableObject {
             let sidecarURL = dir.appendingPathComponent("romfs.id")
             let sidecar = (try? String(contentsOf: sidecarURL, encoding: .utf8)).flatMap(RomfsID.parse)
             let imgs = items.filter { $0.pathExtension.lowercased() == "img" }
-            for img in imgs {
+            let others = items.filter { DriveImage.otherExtensions.contains($0.pathExtension.lowercased()) }
+            for img in imgs + others {
+                let isImg = img.pathExtension.lowercased() == "img"
                 let v = try? img.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                 let rel = String(img.path.dropFirst(root.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 out.append(DriveImage(path: rel, size: Int64(v?.fileSize ?? 0), modified: v?.contentModificationDate ?? .distantPast,
-                                      sidecar: imgs.count == 1 ? sidecar : nil, verified: nil))
+                                      sidecar: isImg && imgs.count == 1 ? sidecar : nil, verified: nil))
             }
             guard depth < 2 else { return }
             for item in items where (try? item.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
@@ -293,8 +299,13 @@ final class GameDrive: ObservableObject {
             let scoped = root.startAccessingSecurityScopedResource()
             defer { if scoped { root.stopAccessingSecurityScopedResource() } }
             for (img, want) in jobs {
-                let got = RomfsID.compute(root.appendingPathComponent(img.path))
-                let ok = got.map { $0.sameImage(as: want) } ?? false
+                let ok: Bool
+                if img.isRomfs {
+                    let got = RomfsID.compute(root.appendingPathComponent(img.path))
+                    ok = got.map { $0.sameImage(as: want) } ?? false
+                } else {
+                    ok = img.size == want.size   // emulator files: the size the file had when you linked it
+                }
                 await MainActor.run {
                     guard let self else { return }
                     self.verifiedCache[self.cacheKey(img)] = ok
@@ -345,7 +356,9 @@ final class GameDrive: ObservableObject {
         case .driveMissing: return "Plug in your Game Drive to play \(game.displayName)."
         case .otherDrive: return "That's not your Game Drive. Plug in yours to play \(game.displayName)."
         case .fileMissing: return "\(game.displayName)'s game file isn't on the drive. Link it in Details."
-        case .wrongFile: return "\(game.displayName)'s game file on the drive doesn't match this build. Copy the right RomFS.img over."
+        case .wrongFile:
+            if let img = image(for: game), !img.isRomfs { return "\(game.displayName)'s game file on the drive has changed since you linked it. Link it again in Details." }
+            return "\(game.displayName)'s game file on the drive doesn't match this build. Copy the right RomFS.img over."
         case .checking: return "Still checking \(game.displayName)'s game file. Try again in a moment."
         default: return nil
         }
@@ -365,6 +378,11 @@ final class GameDrive: ObservableObject {
             let scoped = root.startAccessingSecurityScopedResource()
             defer { if scoped { root.stopAccessingSecurityScopedResource() } }
             let fileURL = root.appendingPathComponent(img.path)
+            if !img.isRomfs {
+                // emulator game files: remembered by path and size, nothing written beside them
+                let size = ((try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize).map { Int64($0) } ?? img.size
+                return (RomfsID(title: nil, version: nil, size: size, index: "file"), false)
+            }
             guard var id = RomfsID.compute(fileURL) else { return (nil, false) }
             id.title = titleID
             var wrote = false

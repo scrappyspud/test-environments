@@ -33,8 +33,10 @@ struct DetailView: View {
                         VStack(alignment: .leading, spacing: 22) {
                             banner(game).id("top")
                             header(game)
-                            if !game.isStoreApp {
+                            if !game.isStoreApp || game.linkKind != .appStore {
                                 driveCard(game)
+                            }
+                            if !game.isStoreApp {
                                 gameCard(game)
                             }
                             yourTime(game)
@@ -343,7 +345,7 @@ struct DetailView: View {
 
     /// Everything the controller can select on this page, top to bottom.
     private func padItems(_ g: Game) -> [String] {
-        if g.isStoreApp { return ["play", "refresh", "pin", "remove"] }
+        if g.isStoreApp && g.linkKind == .appStore { return ["play", "refresh", "pin", "remove"] }
         var items = ["play", "needsDrive"]
         if drive.isConnected {
             items.append("link")
@@ -353,7 +355,7 @@ struct DetailView: View {
                 items.append("pick-cancel")
             }
         }
-        if GameConfig.isReachable(g) { items += ["skipScreen", "gameSettings", "shareLog"] }
+        if !g.isStoreApp && GameConfig.isReachable(g) { items += ["skipScreen", "gameSettings", "shareLog"] }
         items += ["refresh", "pin", "remove"]
         return items
     }
