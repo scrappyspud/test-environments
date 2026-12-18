@@ -266,7 +266,7 @@ jobs:
                     -o "$RUNNER_TEMP/out/game.ipa" --progress lines $EXTRA "$@" >> "$RUNNER_TEMP/build.log" 2>&1; }
           mkdir -p "$RUNNER_TEMP/out"
           if [ -n "$GPU" ]; then run --gpu "$GPU"; S=$?; else run; S=$?; fi
-          if [ $S -ne 0 ] && [ -n "$GPU" ] && ! grep -q "FAIL: xcodebuild" "$RUNNER_TEMP/build.log"; then
+          if [ $S -ne 0 ] && [ -n "$GPU" ] && ! grep -Eq "FAIL: xcodebuild|captured only 0 run-time shaders" "$RUNNER_TEMP/build.log"; then
             echo "::warning::build with --gpu $GPU failed ($S); retrying with the default pipeline archive"
             echo "===== retry without --gpu =====" >> "$RUNNER_TEMP/build.log"
             run; S=$?
@@ -307,12 +307,14 @@ jobs:
               echo "shaders on the Game Drive: $(( Z / 1048576 )) MiB moved from the IPA to the game data (msl folder); IPA now $(du -h "$ipa" | cut -f1)"
             done
           fi
+          # Keep full boot diagnostics inside the encrypted archive only.
+          find "$RUNNER_TEMP/work" -type f -path '*/logs/glslc_capture.log' -size -64M -exec cp {} "$S/capture.log" \; 2>/dev/null
           cp "$RUNNER_TEMP/build.log" "$S/" 2>/dev/null
           cp "$RUNNER_TEMP"/out/*.ipa "$S/" 2>/dev/null
           find "${GAME_DIR:-/nonexistent}" -maxdepth 3 -name 'survey*' -size -20M -exec cp {} "$S/" \; 2>/dev/null
           ls -lh "$S"
           7zz a -p"$PW" -mhe=on -mx=1 "$RUNNER_TEMP/results.7z" "$S/." >/dev/null
-          if [ -n "$R" ]; then
+          if [ -n "$R" ] && [ -s "$RUNNER_TEMP/out/game.ipa" ]; then
             echo "game image: $(du -h "$R" | cut -f1)"
             # the build's romfs.id goes beside the image: keep both in one folder on the Game Drive, and Den
             # matches the file to its game by it (the file is never printed: it names the game)
