@@ -4,7 +4,7 @@ run-name: add-game slot 7
 # Isolated diagnostic run. Keep the manual workflow on the source branch.
 on:
   push:
-    branches: [paji/slot7-check-01]
+    branches: [paji/slot7-check-02]
     paths: ['.github/workflows/add-game.yml']
 
 permissions:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event.head_commit.message == 'Run slot 7 capture diagnostics 01'
+    if: github.event.head_commit.message == 'Run slot 7 capture test 02'
     runs-on: macos-26   # the image the last builds (#55-#58) ran on
     timeout-minutes: 360
     env:
@@ -222,6 +222,50 @@ jobs:
           grep -c '=' "$K/prod.keys" | sed 's/^/key lines: /'
           echo "KEYS=$K/prod.keys" >> "$GITHUB_ENV"
 
+      - name: Test classic device initialization for offline capture
+        working-directory: ${{ runner.temp }}/nx
+        shell: python
+        run: |
+          from pathlib import Path
+          def replace(s,a,b):
+              if s.count(a)!=1: raise RuntimeError('unexpected pinned source layout')
+              return s.replace(a,b)
+          m=Path('dm/gfx/nvn/nvn_mtl.m')
+          p=Path('scripts/build_ipa_from_nsp.py')
+          s=m.read_text()
+          s=replace(s,'    if (no4) {\n        const char *why = re ?', '''    if (no4) {
+          #if TARGET_OS_OSX
+                  if (getenv("DM_CAPTURE_CLASSIC") && getenv("DM_GLSLC_CAPTURE"))
+                      atomic_store_explicit(&g_classic_ok, 1, memory_order_relaxed);
+          #endif
+                  const char *why = re ?''')
+          s=replace(s,'void mtl_sub_begin(void) {\n    mtl_init(); g_sub_serial++;', '''void mtl_sub_begin(void) {
+          #if TARGET_OS_OSX
+              mtl_init();
+              if (g_classic && getenv("DM_CAPTURE_CLASSIC") && getenv("DM_GLSLC_CAPTURE")) {
+                  MLOG("capture: stopped before unsupported submission");
+                  _Exit(75);
+              }
+          #endif
+              mtl_init(); g_sub_serial++;''')
+          t=p.read_text()
+          a='    if keyboard: henv[\'DM_KBD\'] = keyboard'
+          i=t.index('def capture_glslc(')
+          j=t.index('def check_glslc_coverage(',i)
+          b=t[i:j]
+          b=replace(b,a,'''    import hashlib
+              if not want and hashlib.sha256(build_id(d / 'ExeFS/main').encode()).hexdigest() == '32c029acef7b6969c146a53617399109a36be04ceafd106256e4606079c61505':
+                  henv['DM_CAPTURE_CLASSIC'] = '1'
+                  want = set(["2a9ea6d3d5ae610b.glslc","3d07b3d824becd8f.glslc","49197078862a68f6.glslc","4a2d5379d0889c31.glslc","7f525a85fd985570.glslc","9f0d80fe5a66f694.glslc","fa745eb2ecb9920e.glslc"])
+              if keyboard: henv['DM_KBD'] = keyboard''')
+          b=replace(b,'    if rc is not None and not (want and got >= want):', '''    if 'DM_CAPTURE_CLASSIC' in henv:
+                  say(f'capture verification: {len(got & want)} of {len(want)}')
+              if rc is not None and not (want and got >= want):''')
+          t=t[:i]+b+t[j:]
+          compile(t,str(p),'exec')
+          m.write_text(s)
+          p.write_text(t)
+
       - name: Build (about an hour)
         working-directory: ${{ runner.temp }}/nx
         env:
@@ -238,19 +282,25 @@ jobs:
                     -o "$RUNNER_TEMP/out/game.ipa" --progress lines $EXTRA "$@" >> "$RUNNER_TEMP/build.log" 2>&1; }
           mkdir -p "$RUNNER_TEMP/out"
           if [ -n "$GPU" ]; then run --gpu "$GPU"; S=$?; else run; S=$?; fi
-          if [ $S -ne 0 ] && [ -n "$GPU" ] && ! grep -Eq "FAIL: xcodebuild|captured only 0 run-time shaders" "$RUNNER_TEMP/build.log"; then
+          if [ $S -ne 0 ] && [ -n "$GPU" ] && ! grep -Eq "FAIL: xcodebuild|captured only [0-9]+ run-time shaders" "$RUNNER_TEMP/build.log"; then
             echo "::warning::build with --gpu $GPU failed ($S); retrying with the default pipeline archive"
             echo "===== retry without --gpu =====" >> "$RUNNER_TEMP/build.log"
             run; S=$?
           fi
           echo "build exit code: $S"
-          echo "--- last lines ---"; tail -n 50 "$RUNNER_TEMP/build.log" | scrub
-          if grep -q "FAIL: xcodebuild" "$RUNNER_TEMP/build.log"; then
-            echo "--- compiler and linker errors ---"
-            find "$RUNNER_TEMP/work" -path "*pkg/build.log" -exec grep -hE -A3 "Undefined symbol|duplicate symbol|ld: |error: |warning: .*(ld|linker)" {} + 2>/dev/null \
-              | sed -E 's#/Users/runner/[^ :]*/##g' | cut -c1-300 | head -n 80 | scrub
-          fi
-          ls -lh "$RUNNER_TEMP/out" 2>/dev/null
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,re
+          data=(Path(os.environ['RUNNER_TEMP'])/'build.log').read_text(errors='replace')
+          for x in re.findall(r'capture verification: ([0-7]) of 7',data):
+              print('Verified outputs:',x,'of 7')
+          for phase in ('GLSLC capture','shader split','xcodebuild'):
+              if phase in data: print('Observed phase:',phase)
+          for f in Path(os.environ['RUNNER_TEMP']).glob('work/**/logs/glslc_capture.log'):
+              data=f.read_text(errors='replace')
+              for needle,label in [('classic part only','classic initialized'),('stopped before unsupported submission','submission boundary'),('CRASH sig=','host crash'),('glslc: cannot write','capture write error'),('glslc: unknown output','unexpected output')]:
+                  if needle in data: print(label)
+          PY
           exit $S
 
       - name: Collect and encrypt results
