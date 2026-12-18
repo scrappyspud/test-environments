@@ -26,11 +26,11 @@ jobs:
               for line in data.lower().splitlines():
                   if not re.search(r'\[red\]|fatal|abort|crash|assert|error|unhandled|unsupported|failed|not served|not found|oom|exception',line): continue
                   if 'has no metal 4' in line and 'nvn layer needs' in line: flags.add('nvn-metal4-unavailable')
-        if 'no metal 4 gpu family' in line: flags.add('unsupported-metal4-family')
-        if 'failed to create the mtlresidencyset' in line: flags.add('residency-init-failed')
-        if 'no metal device' in line: flags.add('device-absent')
-        if 'needs a unified-memory device' in line: flags.add('unified-memory-unavailable')
-        for key in ('diag abort','fatal','assert','crash','unhandled','unsupported','missing','metal','mtl','nvn','glslc','shader','gpu','service','ipc','nsd','nfp','btm','bt','bcat','ldn','nifm','socket','audio','fs','mount','path not found','heap','memory','oom','alloc','movie','hid','account','sdk','main','svc','sigabrt','exception','unresolved','import','thread','alignment','timeout','device','pipeline','permission','romfs','save','semaphore','mutex','event','vi','time','ssl','applet','font','display','controller','buffer','queue','map','linker','libc','subsdk0','subsdk1','texture','format','command','sync','wait','error','panic','invalid','pool','reserve','alias','stack','amiibo','friends','offline','network','symbol','loader','nro','exit'):
+                  if 'no metal 4 gpu family' in line: flags.add('unsupported-metal4-family')
+                  if 'failed to create the mtlresidencyset' in line: flags.add('residency-init-failed')
+                  if 'no metal device' in line: flags.add('device-absent')
+                  if 'needs a unified-memory device' in line: flags.add('unified-memory-unavailable')
+                  for key in ('diag abort','fatal','assert','crash','unhandled','unsupported','missing','metal','mtl','nvn','glslc','shader','gpu','service','ipc','nsd','nfp','btm','bt','bcat','ldn','nifm','socket','audio','fs','mount','path not found','heap','memory','oom','alloc','movie','hid','account','sdk','main','svc','sigabrt','exception','unresolved','import','thread','alignment','timeout','device','pipeline','permission','romfs','save','semaphore','mutex','event','vi','time','ssl','applet','font','display','controller','buffer','queue','map','linker','libc','subsdk0','subsdk1','texture','format','command','sync','wait','error','panic','invalid','pool','reserve','alias','stack','amiibo','friends','offline','network','symbol','loader','nro','exit'):
                       if re.search(r'\b'+re.escape(key)+r'\b',line): flags.add(key)
                   if '[red]' in line: flags.add('warning')
                   for label,num in re.findall(r'\b(result|sig|signal|errno|error code|exit code)\s*[:=]?\s*(0x[0-9a-f]{1,8}|\d{1,6})\b',line):
