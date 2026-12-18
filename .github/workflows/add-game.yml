@@ -1,55 +1,27 @@
 name: add-game
-run-name: add-game slot ${{ inputs.slot }}
+run-name: add-game slot 7
 
-# Self-serve build: pick a slot, tap Run, get an encrypted IPA (and RomFS.img) about an hour later.
-# Builds a game you own from the newest upstream nxnative and its own game profile. No frame generation here
-# (that patch is pinned to an older upstream); use build-b for that build.
-#
-# Secrets for slot N (slot 1 uses the prefix B_, slot N uses BN_, e.g. B4_ for slot 4):
-#   B4_BASE_URL     Google Drive link ("Anyone with the link"): .nsp/.xci/.nsz/.xcz/.nup, an archive holding one, or a dump archive
-#   B4_UPDATE_URL   optional: the update file (not needed for a NUP or a dump with updates/ in the BASE archive)
-#   B4_DLC_URL      optional: DLC
-#   B4_WORDS        the words of the game's name, separated by |  (hidden in the log, and log-guard deletes the log if one shows)
-# Shared: PROD_KEYS, ARTIFACT_PASSWORD, optional GDRIVE_SA and SCRUB_WORDS.
-# After every run, log-guard.yml scans the public log for names, title IDs and Drive links and deletes it if any leaked.
-
+# Isolated diagnostic run. Keep the manual workflow on the source branch.
 on:
-  workflow_dispatch:
-    inputs:
-      slot:
-        description: "Slot number (1 to 30). Its secrets: B_* for 1, B<number>_* for the rest"
-        required: true
-        type: string
-        default: "4"
-      shaders:
-        description: "full = every shader (normal); selected = only those upstream's playtests used (faster, for huge games)"
-        type: choice
-        options: [full, selected]
-        default: full
-      shaders_on_drive:
-        description: "Put the big shader file on the Game Drive (msl folder beside RomFS.img) instead of in the IPA: smaller app"
-        type: boolean
-        default: false
-      src_commit:
-        description: "Advanced: upstream commit (blank = newest)"
-        required: false
-        type: string
-        default: ""
+  push:
+    branches: [paji/slot7-check-01]
+    paths: ['.github/workflows/add-game.yml']
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: github.event.head_commit.message == 'Run slot 7 capture diagnostics 01'
     runs-on: macos-26   # the image the last builds (#55-#58) ran on
     timeout-minutes: 360
     env:
-      P: ${{ inputs.slot == '1' && 'B' || format('B{0}', inputs.slot) }}
+      P: ${{ 'B7' }}
 
     steps:
       - name: Check the slot
         env:
-          SLOT: ${{ inputs.slot }}
+          SLOT: "7"
         run: |
           printf '%s' "$SLOT" | grep -qE '^([1-9]|[12][0-9]|30)$' || { echo "::error::Slot must be a number from 1 to 30"; exit 1; }
           echo "slot $SLOT uses the secrets ${P}_BASE_URL, ${P}_UPDATE_URL, ${P}_DLC_URL, ${P}_WORDS"
@@ -57,7 +29,7 @@ jobs:
       - name: Log scrubber
         env:
           SCRUB_WORDS: ${{ secrets.SCRUB_WORDS }}
-          SLOT_WORDS: ${{ secrets[format('{0}_WORDS', inputs.slot == '1' && 'B' || format('B{0}', inputs.slot))] }}
+          SLOT_WORDS: ${{ secrets[format('{0}_WORDS', 'B7')] }}
         run: |
           mkdir -p "$HOME/bin"
           W="$(printf '%s|%s' "${SCRUB_WORDS:-}" "${SLOT_WORDS:-}")"
@@ -95,7 +67,7 @@ jobs:
 
       - name: Fetch the packer
         env:
-          SRC_COMMIT: ${{ inputs.src_commit }}
+          SRC_COMMIT: a98616daf78c00e9d43fb0c5f99bacda74dd5fe1
         run: |
           set -euo pipefail
           git clone -q https://github.com/seedds/nxnative.git "$RUNNER_TEMP/nx"
@@ -143,7 +115,7 @@ jobs:
           for t in rscale lod_lite tall shape view_shape; do python3 self/.github/tools/$t.py "$RUNNER_TEMP/nx" || echo "::warning::$t skipped"; done
 
       - name: Selected shaders for the iPad
-        if: ${{ inputs.shaders == 'selected' }}
+        if: ${{ false }}
         run: python3 self/.github/tools/seen_ios.py "$RUNNER_TEMP/nx"
 
       - name: Tune for the device chip
@@ -205,9 +177,9 @@ jobs:
 
       - name: Download your game files
         env:
-          BASE_URL: ${{ secrets[format('{0}_BASE_URL', inputs.slot == '1' && 'B' || format('B{0}', inputs.slot))] }}
-          UPDATE_URL: ${{ secrets[format('{0}_UPDATE_URL', inputs.slot == '1' && 'B' || format('B{0}', inputs.slot))] }}
-          DLC_URL: ${{ secrets[format('{0}_DLC_URL', inputs.slot == '1' && 'B' || format('B{0}', inputs.slot))] }}
+          BASE_URL: ${{ secrets[format('{0}_BASE_URL', 'B7')] }}
+          UPDATE_URL: ${{ secrets[format('{0}_UPDATE_URL', 'B7')] }}
+          DLC_URL: ${{ secrets[format('{0}_DLC_URL', 'B7')] }}
           GDRIVE_SA: ${{ secrets.GDRIVE_SA }}
         run: |
           set -euo pipefail
@@ -256,7 +228,7 @@ jobs:
           ROMFS_MODE: separate
           GPU: none   # the bundled pipeline archive doesn't open on the iPad (it builds its own), so leave it out
           ALLOW_OTHER: "true"
-          SHADERS: ${{ inputs.shaders }}
+          SHADERS: full
         run: |
           set +e
           EXTRA=""
@@ -285,7 +257,7 @@ jobs:
         if: always()
         env:
           PW: ${{ secrets.ARTIFACT_PASSWORD }}
-          SOD: ${{ inputs.shaders_on_drive }}
+          SOD: "false"
         run: |
           set +e -uo pipefail
           [ -n "${PW:-}" ] || { echo "::error::Add the ARTIFACT_PASSWORD secret"; exit 1; }
@@ -334,7 +306,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: slot-${{ inputs.slot }}-ipa
+          name: slot-7-ipa
           path: ${{ runner.temp }}/results.7z
           compression-level: 0
           retention-days: 3
@@ -342,7 +314,7 @@ jobs:
       - name: Upload game data (encrypted)
         uses: actions/upload-artifact@v4
         with:
-          name: slot-${{ inputs.slot }}-data
+          name: slot-7-data
           path: ${{ runner.temp }}/data.7z.*
           compression-level: 0
           if-no-files-found: warn
