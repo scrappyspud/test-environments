@@ -1,0 +1,52 @@
+name: report-05
+on:
+  push:
+    branches: [paji/report-05]
+    paths: ['.github/workflows/report-05.yml']
+permissions:
+  actions: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Retrieve fixed archive
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -H "Authorization: Bearer $TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/17211329087/zip" -o input.zip
+      - name: Report categories
+        shell: python
+        env:
+          PW: ${{ secrets.ARTIFACT_PASSWORD }}
+        run: |
+          import os, re, zipfile, subprocess, hashlib, sys, shutil, pathlib
+          def classify(data):
+              flags = set()
+              for line in data.lower().splitlines():
+                  if not re.search(r'\[red\]|fatal|abort|crash|assert|error|unhandled|unsupported|failed|not served|not found|oom|exception',line): continue
+                  for key in ('diag abort','fatal','assert','crash','unhandled','unsupported','missing','metal','mtl','nvn','glslc','shader','gpu','service','ipc','nsd','nfp','btm','bt','bcat','ldn','nifm','socket','audio','fs','mount','path not found','heap','memory','oom','alloc','movie','hid','account','sdk','main','svc','sigabrt','exception','unresolved','import','thread','alignment','timeout','device','pipeline','permission','romfs','save','semaphore','mutex','event','vi','time','ssl','applet','font','display','controller','buffer','queue','map','linker','libc','subsdk0','subsdk1','texture','format','command','sync','wait','error','panic','invalid','pool','reserve','alias','stack','amiibo','friends','offline','network','symbol','loader','nro','exit'):
+                      if re.search(r'\b'+re.escape(key)+r'\b',line): flags.add(key)
+                  if '[red]' in line: flags.add('warning')
+                  for label,num in re.findall(r'\b(result|sig|signal|errno|error code|exit code)\s*[:=]?\s*(0x[0-9a-f]{1,8}|\d{1,6})\b',line):
+                      val=int(num,16 if num.startswith('0x') else 10)
+                      if (label=='result' and val<4194304) or val<4096:
+                          flags.add(label+'='+ (hex(val) if label=='result' else str(val)))
+              return ', '.join(sorted(flags)) or 'unclassified'
+          def run():
+              z=pathlib.Path('input.zip')
+              if hashlib.sha256(z.read_bytes()).hexdigest()!='4ad6d49ac0d0da114e33086625f34344f6400f6625bc208dfaf15fedcda24ca5': return 'digest mismatch'
+              with zipfile.ZipFile(z) as f:
+                  if f.getinfo('results.7z').file_size>1000000: return 'oversize'
+                  pathlib.Path('results.7z').write_bytes(f.read('results.7z'))
+              exe=shutil.which('7zz') or shutil.which('7z')
+              if not exe: return 'tool unavailable'
+              pw=os.environ.pop('PW','')
+              if not pw: return 'password unavailable'
+              b=subprocess.run([exe,'x','-so','-p'+pw,'results.7z','capture.log'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15)
+              if b.returncode or not b.stdout: return 'extraction failed'
+              return classify(b.stdout.decode(errors='replace'))
+          try: result=run()
+          except Exception: result='analysis failed'
+          print('DIAGNOSTIC '+result)
+          if result in ('analysis failed','extraction failed','digest mismatch','oversize','tool unavailable','password unavailable'): sys.exit(1)
