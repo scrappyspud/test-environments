@@ -68,9 +68,13 @@ jobs:
             for v in "$w" "$(printf '%s' "$w" | tr '[:upper:]' '[:lower:]')" "$(printf '%s' "$w" | tr '[:lower:]' '[:upper:]')" \
                      "$(printf '%s' "$w" | awk '{print toupper(substr($0,1,1)) tolower(substr($0,2))}')"; do echo "::add-mask::$v"; done
           done
-          printf '%s\n' '#!/bin/sh' "sed -E 's/[Zz][Ee][Ll][Dd][Aa]/app/g; s/[Bb]reath[^ ]*/app/g; s/[Ww]ild/app/g; s/[Bb][Oo][Tt][Ww]/app/g; s/[Uu][Kk][Ii][Nn][Gg]/app/g; s/[Hh]yrule/app/g; s/0[0-9A-Fa-f]{15}/TID/g' | perl -pe 'BEGIN { open(my \$f, \"<\", \"$HOME/.scrub_words\"); my \$w = <\$f> // \"\"; \$w =~ s/\\s+\$//; my @w = grep { length } map { s/^\\s+|\\s+\$//gr } split /\\|/, \$w; \$re = @w ? join(\"|\", map { quotemeta } sort { length(\$b) <=> length(\$a) } @w) : undef } s/\$re/app/gi if defined \$re'" > "$HOME/bin/scrub"
+          # names hidden in every line shown: the game words, title IDs, the "app name:" line and game file names (a game with no _WORDS secret too)
+          cat > "$HOME/bin/scrub" <<'SH'
+          #!/bin/sh
+          sed -E 's/[Zz][Ee][Ll][Dd][Aa]/app/g; s/[Bb]reath[^ ]*/app/g; s/[Ww]ild/app/g; s/[Bb][Oo][Tt][Ww]/app/g; s/[Uu][Kk][Ii][Nn][Gg]/app/g; s/[Hh]yrule/app/g; s/0[0-9A-Fa-f]{15}/TID/g' | perl -pe 'BEGIN { open(my $f, "<", "$ENV{HOME}/.scrub_words"); my $w = <$f> // ""; $w =~ s/\s+$//; my @w = grep { length } map { s/^\s+|\s+$//gr } split /\|/, $w; $re = @w ? join("|", map { quotemeta } sort { length($b) <=> length($a) } @w) : undef } s/$re/app/gi if defined $re; s/(app name: )[^;]*/${1}app/; s/((?:base: |update [^\s:]+: |DLC index \d+: |skipping |a NUP: )).*?\.(?:nsp|xci|nsz|xcz|nup)\b/${1}file/gi; s/[^\s\/:]+\.(?:nsp|xci|nsz|xcz|nup)\b/file/gi'
+          SH
           chmod +x "$HOME/bin/scrub"
-          echo "scrub test: $(echo 'title 0100ABCD12345000 ok' | "$HOME/bin/scrub")"
+          echo "scrub test: $(echo 'title 0100ABCD12345000 ok; app name: Test Game; version: 1; base: Test Game [v0].nsp' | "$HOME/bin/scrub")"
           echo "$HOME/bin" >> "$GITHUB_PATH"
 
       - name: Free disk space
