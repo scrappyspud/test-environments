@@ -30,6 +30,10 @@ on:
         description: "Put the big shader file on the Game Drive (msl folder beside RomFS.img) instead of in the IPA: smaller app"
         type: boolean
         default: false
+      capture_optional:
+        description: "Go on without the run-time shader capture if it catches nothing on the runner (for games whose shaders are all in their files)"
+        type: boolean
+        default: false
       src_commit:
         description: "Advanced: upstream commit (blank = newest)"
         required: false
@@ -146,6 +150,10 @@ jobs:
         run: |
           for t in rscale lod_lite tall shape view_shape; do python3 self/.github/tools/$t.py "$RUNNER_TEMP/nx" || echo "::warning::$t skipped"; done
 
+      - name: Best-effort run-time shader capture
+        if: ${{ inputs.capture_optional }}
+        run: python3 self/.github/tools/glslc_soft.py "$RUNNER_TEMP/nx"
+
       - name: Selected shaders for the iPad
         if: ${{ inputs.shaders == 'selected' }}
         run: python3 self/.github/tools/seen_ios.py "$RUNNER_TEMP/nx"
@@ -261,6 +269,7 @@ jobs:
           GPU: none   # the bundled pipeline archive doesn't open on the iPad (it builds its own), so leave it out
           ALLOW_OTHER: "true"
           SHADERS: ${{ inputs.shaders }}
+          DM_GLSLC_SOFT: ${{ inputs.capture_optional && '1' || '0' }}
         run: |
           set +e
           EXTRA=""
