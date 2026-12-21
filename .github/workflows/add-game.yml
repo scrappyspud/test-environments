@@ -255,10 +255,12 @@ jobs:
           # optional: run-time shaders the game compiled on the device (DM_GLSLC_CAPTURE in env.txt), a zip of *.glslc files
           if [ -n "${GLSLC_URL:-}" ]; then
             C="$RUNNER_TEMP/work/glslc_dl"; GC="$RUNNER_TEMP/work/glslc_play"; mkdir -p "$C" "$GC"
-            if [ -n "${GDRIVE_SA:-}" ]; then python3 self/.github/tools/gd.py "$GLSLC_URL" "$C" >/dev/null 2>&1 || true; fi
-            [ -n "$(ls -A "$C")" ] || gdown --retries 3 "$GLSLC_URL" -O "$C/" >/dev/null 2>&1 || true
+            hide() { sed -E 's#[a-z]+://[^ "]+#<link>#g; s/[A-Za-z0-9_-]{20,}/<id>/g' | grep -v "^\s*$" | tail -n 8 | scrub; }
+            if [ -n "${GDRIVE_SA:-}" ]; then python3 self/.github/tools/gd.py "$GLSLC_URL" "$C" 2>&1 | hide || true; fi
+            [ -n "$(ls -A "$C")" ] || { gdown --fuzzy --retries 3 "$GLSLC_URL" -O "$C/" 2>&1 | hide || true; }
             F="$(find "$C" -type f -print -quit)"
-            [ -s "${F:-}" ] || { echo "::error::Download of the run-time shader capture (the slot's _GLSLC_URL secret) failed"; exit 1; }
+            [ -s "${F:-}" ] || { echo "::error::Download of the run-time shader capture (the slot's _GLSLC_URL secret) failed: share the file as 'Anyone with the link' (or with the service account)"; exit 1; }
+            file -b "$F" | cut -c1-60
             case "$(printf '%s' "$F" | tr '[:upper:]' '[:lower:]')" in *.glslc) ;; *) unar -q -o "$C/x" "$F" >/dev/null && rm -f "$F" ;; esac
             find "$C" -type f -name '*.glslc' ! -name '._*' -exec mv {} "$GC/" \;
             N="$(find "$GC" -name '*.glslc' | wc -l | tr -d ' ')"
