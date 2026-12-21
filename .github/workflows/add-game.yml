@@ -9,6 +9,7 @@ run-name: add-game slot ${{ inputs.slot }}
 #   B4_BASE_URL     Google Drive link ("Anyone with the link"): .nsp/.xci/.nsz/.xcz/.nup, an archive holding one, or a dump archive
 #   B4_UPDATE_URL   optional: the update file (not needed for a NUP or a dump with updates/ in the BASE archive)
 #   B4_DLC_URL      optional: DLC
+#   B4_GLSLC_URL    optional: a zip of the .glslc files the game compiled on the iPad (DM_GLSLC_CAPTURE=<folder> in env.txt)
 #   B4_WORDS        the words of the game's name, separated by |  (hidden in the log, and log-guard deletes the log if one shows)
 # Shared: PROD_KEYS, ARTIFACT_PASSWORD, optional GDRIVE_SA and SCRUB_WORDS.
 # After every run, log-guard.yml scans the public log for names, title IDs and Drive links and deletes it if any leaked.
@@ -220,6 +221,7 @@ jobs:
           BASE_URL: ${{ secrets[format('{0}_BASE_URL', inputs.slot == '1' && 'B' || format('B{0}', inputs.slot))] }}
           UPDATE_URL: ${{ secrets[format('{0}_UPDATE_URL', inputs.slot == '1' && 'B' || format('B{0}', inputs.slot))] }}
           DLC_URL: ${{ secrets[format('{0}_DLC_URL', inputs.slot == '1' && 'B' || format('B{0}', inputs.slot))] }}
+          GLSLC_URL: ${{ secrets[format('{0}_GLSLC_URL', inputs.slot == '1' && 'B' || format('B{0}', inputs.slot))] }}
           GDRIVE_SA: ${{ secrets.GDRIVE_SA }}
         run: |
           set -euo pipefail
@@ -250,6 +252,19 @@ jobs:
           fi
           rm -rf "$D"
           echo "GAME_DIR=$G" >> "$GITHUB_ENV"
+          # optional: run-time shaders the game compiled on the device (DM_GLSLC_CAPTURE in env.txt), a zip of *.glslc files
+          if [ -n "${GLSLC_URL:-}" ]; then
+            C="$RUNNER_TEMP/work/glslc_dl"; GC="$RUNNER_TEMP/work/glslc_play"; mkdir -p "$C" "$GC"
+            if [ -n "${GDRIVE_SA:-}" ]; then python3 self/.github/tools/gd.py "$GLSLC_URL" "$C" >/dev/null 2>&1 || true; fi
+            [ -n "$(ls -A "$C")" ] || gdown --retries 3 "$GLSLC_URL" -O "$C/" >/dev/null 2>&1 || true
+            F="$(find "$C" -type f -print -quit)"
+            [ -s "${F:-}" ] || { echo "::error::Download of the run-time shader capture (the slot's _GLSLC_URL secret) failed"; exit 1; }
+            case "$(printf '%s' "$F" | tr '[:upper:]' '[:lower:]')" in *.glslc) ;; *) unar -q -o "$C/x" "$F" >/dev/null && rm -f "$F" ;; esac
+            find "$C" -type f -name '*.glslc' ! -name '._*' -exec mv {} "$GC/" \;
+            N="$(find "$GC" -name '*.glslc' | wc -l | tr -d ' ')"
+            [ "$N" -gt 0 ] || { echo "::error::The _GLSLC_URL file holds no .glslc files"; exit 1; }
+            echo "run-time shader capture: $N files"; echo "GLSLC_PLAY=$GC" >> "$GITHUB_ENV"; rm -rf "$C"
+          fi
           df -h / | tail -1
 
       - name: Write keys
@@ -274,6 +289,7 @@ jobs:
           set +e
           EXTRA=""
           [ "$SHADERS" = "selected" ] && EXTRA="--seen-shaders"
+          [ -n "${GLSLC_PLAY:-}" ] && EXTRA="$EXTRA --glslc-play $GLSLC_PLAY"
           case "$XCODE_VER" in 27.2*) ;; *) [ "$ALLOW_OTHER" = "true" ] && EXTRA="$EXTRA --allow-other-metal" && echo "::warning::Xcode $XCODE_VER, not 27.2: building with --allow-other-metal";; esac
           run() { python3 scripts/build_ipa_from_nsp.py "$GAME_DIR" -k "$KEYS" --romfs "$ROMFS_MODE" \
                     -o "$RUNNER_TEMP/out/game.ipa" --progress lines $EXTRA "$@" >> "$RUNNER_TEMP/build.log" 2>&1; }
