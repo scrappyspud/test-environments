@@ -257,7 +257,7 @@ jobs:
             C="$RUNNER_TEMP/work/glslc_dl"; GC="$RUNNER_TEMP/work/glslc_play"; mkdir -p "$C" "$GC"
             hide() { sed -E 's#[a-z]+://[^ "]+#<link>#g; s/[A-Za-z0-9_-]{20,}/<id>/g' | grep -v "^\s*$" | tail -n 8 | scrub; }
             if [ -n "${GDRIVE_SA:-}" ]; then python3 self/.github/tools/gd.py "$GLSLC_URL" "$C" 2>&1 | hide || true; fi
-            [ -n "$(ls -A "$C")" ] || { gdown --fuzzy --retries 3 "$GLSLC_URL" -O "$C/" 2>&1 | hide || true; }
+            [ -n "$(ls -A "$C")" ] || { gdown --retries 3 "$GLSLC_URL" -O "$C/" 2>&1 | hide || true; }
             F="$(find "$C" -type f -print -quit)"
             [ -s "${F:-}" ] || { echo "::error::Download of the run-time shader capture (the slot's _GLSLC_URL secret) failed: share the file as 'Anyone with the link' (or with the service account)"; exit 1; }
             file -b "$F" | cut -c1-60
